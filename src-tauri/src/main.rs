@@ -14,6 +14,7 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
+mod assets;
 mod format;
 mod mac_symbols;
 mod projects;
@@ -328,7 +329,6 @@ fn build(
     let tmp = tempfile::tempdir().map_err(error)?;
     let dir = tmp.path();
     // No user latexmkrc or compilation in the original folder.
-    let mut total = 0;
     if lib.folder {
         let mut paths = vec![];
         collect(&lib.directory, &lib.directory, &mut paths, &mut 5000)?;
@@ -339,16 +339,19 @@ fn build(
                 continue;
             }
             let origin = lib.directory.join(&name);
-            total += origin.metadata().map_err(error)?.len();
-            if total > 160_000_000 {
-                return Err("Open a smaller project folder to compile.".into());
+            if origin.canonicalize().map_err(error)? != origin {
+                return Err(format!("Project path changed: {}", name.display()));
             }
-            let dest = dir.join(name);
+            let dest = dir.join(&name);
             fs::create_dir_all(dest.parent().unwrap()).map_err(error)?;
-            fs::copy(origin, dest).map_err(error)?;
+            assets::stage(&origin, &dest, stop)
+                .map_err(|reason| format!("{}: {reason}", name.display()))?;
         }
     }
     for (name, body) in files {
+        if stop.load(Ordering::Acquire) {
+            return Err("Compilation stopped.".into());
+        }
         if !safe(name) || !source(Path::new(name)) {
             return Err(format!("Unsupported filename: {name}"));
         }
@@ -583,6 +586,37 @@ mod tests {
         fs::write(&file, "Changed").unwrap();
         assert!(save(&mut lib, Files::from([("demo.tex".into(), "Two".into())])).is_err());
         assert_eq!(fs::read_to_string(file).unwrap(), "Changed");
+    }
+    #[test]
+    #[ignore = "requires MacTeX"]
+    fn compile_beside_large_datasets() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        fs::create_dir(dir.join("data")).unwrap();
+        let raw = dir.join("data/raw.csv");
+        fs::File::create(&raw)
+            .unwrap()
+            .set_len(197_303_085)
+            .unwrap();
+        fs::write(dir.join("data/result.csv"), "Sample").unwrap();
+        fs::write(dir.join("chapter.tex"), r"\input{data/result.csv}").unwrap();
+        fs::write(
+            dir.join("main.tex"),
+            r"\documentclass{article}\begin{document}\input{chapter}\end{document}",
+        )
+        .unwrap();
+        let (lib, _) = project(dir.to_owned()).unwrap();
+        let pdf = build(
+            &lib,
+            &lib.originals,
+            "main.tex",
+            "xelatex",
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(STANDARD.decode(pdf).unwrap().starts_with(b"%PDF-"));
+        assert_eq!(fs::metadata(&raw).unwrap().len(), 197_303_085);
+        assert!(!dir.join("main.pdf").exists());
     }
     #[test]
     #[ignore = "requires MacTeX"]

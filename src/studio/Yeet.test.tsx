@@ -150,6 +150,13 @@ it('keeps nested sources, previews and a new folder, then rebuilds from visible 
     };
     const tree = render(<Navigation {...project} folders={['Drafts']} />);
     expect(screen.getByTitle('Drafts/')).toBeTruthy();
+    expect(screen.getByTitle('main.tex').getAttribute('aria-current')).toBe(
+        'page',
+    );
+    fireEvent.click(screen.getByTitle('book/'));
+    expect(screen.getByTitle('main.tex').getAttribute('aria-current')).toBe(
+        'page',
+    );
     tree.rerender(<Navigation key="reopened" {...project} folders={[]} />);
     expect(screen.queryByTitle('Drafts/')).toBeNull();
     expect(screen.getByTitle('book/parts/a.tex')).toBeTruthy();

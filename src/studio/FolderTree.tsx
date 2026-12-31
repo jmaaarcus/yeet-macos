@@ -142,6 +142,8 @@ export function LocalTree({doc, title, choose, media=[], create, preview}:Props 
                                 className="filename"
                                 style={indent}
                                 title={name}
+                                aria-current={name === doc.active ? 'page' : undefined}
+                                data-preview={name===preview || undefined}
                                 aria-pressed={selected === name}
                                 onClick={() => {
                                     pick(name);
@@ -150,6 +152,7 @@ export function LocalTree({doc, title, choose, media=[], create, preview}:Props 
                             >
                                 <Icon />
                                 <span>{name.slice(prefix.length)}</span>
+                                {selected!==name && (name===preview || name===doc.active) && <i className="open-indicator" title={name===preview?'In Visual':'In editor'}/>}
                             </button>
                         );
                     })}

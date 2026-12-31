@@ -9,7 +9,8 @@ import { createPortal } from 'react-dom';
 import { PdfView } from '../components/editor/pdf-view';
 import { DetailButton } from './Details';
 import type { Manuscript, Span } from './document';
-import { FloppyDisk, FolderOpen, Minus, Plus, WarningCircle, X } from './Icons';
+import { FloppyDisk, FolderOpen, WarningCircle, X } from './Icons';
+import { PreviewControls } from './PreviewControls';
 
 export type Result = {
     pdf: string;
@@ -87,6 +88,7 @@ export function Visual({
                         {savePDF && (
                             <button
                                 className="output"
+                                aria-label={'Save PDF · ' + output}
                                 title={'Save PDF · ' + output}
                                 onClick={savePDF}
                             >
@@ -106,67 +108,12 @@ export function Visual({
                         )}
                         <span className="spacer" />
                         {bytes && (
-                            <>
-                                <div className="pagination">
-                                    <input
-                                        key={page.current}
-                                        aria-label="Page number"
-                                        type="number"
-                                        min={1}
-                                        max={page.count}
-                                        defaultValue={page.current}
-                                        onFocus={(e) =>
-                                            e.currentTarget.select()
-                                        }
-                                        onKeyDown={(e) => {
-                                            if (e.key === 'Enter')
-                                                e.currentTarget.blur();
-                                        }}
-                                        onBlur={(e) => {
-                                            const n = Number(
-                                                e.currentTarget.value,
-                                            );
-                                            if (
-                                                Number.isInteger(n) &&
-                                                n >= 1 &&
-                                                n <= page.count
-                                            )
-                                                go({ number: n });
-                                            else
-                                                e.currentTarget.value = String(
-                                                    page.current,
-                                                );
-                                        }}
-                                    />
-                                    <span>/ {page.count || '…'}</span>
-                                </div>
-                                <i />
-                                <button
-                                    title="Zoom out"
-                                    disabled={percent <= 100}
-                                    onClick={() =>
-                                        setPercent((p) => Math.max(100, p - 10))
-                                    }
-                                >
-                                    <Minus />
-                                </button>
-                                <button
-                                    title="Fit width"
-                                    className="percent"
-                                    onClick={() => setPercent(100)}
-                                >
-                                    {percent}%
-                                </button>
-                                <button
-                                    title="Zoom in"
-                                    disabled={percent >= 300}
-                                    onClick={() =>
-                                        setPercent((p) => Math.min(300, p + 10))
-                                    }
-                                >
-                                    <Plus />
-                                </button>
-                            </>
+                            <PreviewControls
+                                page={page}
+                                go={(n) => go({ number: n })}
+                                percent={percent}
+                                setPercent={setPercent}
+                            />
                         )}
                         {close && (
                             <button title="Hide Visual" onClick={close}>

@@ -7,16 +7,14 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { editor as Editor } from 'monaco-editor';
 import { createRoot } from 'react-dom/client';
 
-import { compileRoot, detectEngine, detectMain } from '../../local/tex-root.mjs';
+import {
+    compileRoot,
+    detectEngine,
+    detectMain,
+} from '../../local/tex-root.mjs';
 import { preloadMonaco } from '../lib/monaco-init';
 import { FindBar } from '../studio/FindBar';
-import {
-    CheckCircle,
-    FileText,
-    FloppyDisk,
-    Moon,
-    Sun,
-} from '../studio/Icons';
+import { CheckCircle, FileText, FloppyDisk, Moon, Sun } from '../studio/Icons';
 import { LatexBar, views, type Layout } from '../studio/LatexBar';
 import { FormActions, MacSheet } from '../studio/MacSheet';
 import { MediaPreview } from '../studio/MediaPreview';
@@ -28,10 +26,11 @@ import '../studio/studio.css';
 import '../studio/mac.css';
 import '../studio/controls.css';
 
+import { version as appVersion } from '../../package.json';
 import { Splitter } from '../components/layout/splitter';
 import { latexOptions } from '../lib/monaco/latexOptions';
 import { countWords } from '../studio/document';
-import { FormRow, FormRows } from '../studio/MacSheet';
+import { FormRow, SettingsCard } from '../studio/MacSheet';
 import { Navigation } from './Navigation';
 
 import '@fontsource-variable/geist-mono';
@@ -109,7 +108,7 @@ function Yeet() {
     const preview = layout !== 'Editor';
     const [ready, downloaded] = useState(false);
     const [issue, fail] = useState('');
-    const [version, increment] = useState(0);
+    const [projectSession, nextSession] = useState(0);
     const [dirty, mark] = useState(!!localStorage.getItem(recovery));
     const [editor, setEditor] = useState<Editor.IStandaloneCodeEditor | null>(
         null,
@@ -155,10 +154,7 @@ function Yeet() {
 
     const words = useMemo(() => countWords(text), [text]);
     const side = sidebar
-        ? Math.min(
-              width * 0.36,
-              Math.max(220, sideWidth || Math.round(width * 0.22)),
-          )
+        ? Math.min(width * 0.36, Math.max(220, sideWidth || 296))
         : 0;
     const contentWidth = width - (sidebar ? side + 5 : 0);
     const screenColumns = (sidebar ? side + 'px 5px ' : '') + 'minmax(0,1fr)';
@@ -170,7 +166,7 @@ function Yeet() {
                 .then((data) => {
                     if (request === previewRequest.current) {
                         view({ name, data });
-                        display('Split');
+                        display((mode) => (mode === 'Editor' ? 'Split' : mode));
                     }
                 })
                 .catch((e) => {
@@ -299,7 +295,7 @@ function Yeet() {
                 .catch(() => {});
         }
         message('');
-        increment((x) => x + 1);
+        nextSession((x) => x + 1);
     }
     async function save(as = false) {
         if (busy || building) return false;
@@ -618,7 +614,13 @@ function Yeet() {
                         home={() => void open('home')}
                         sidebar={sidebar}
                         toggleSidebar={() => show(!sidebar)}
-                        search={() => findText()}
+                        finding={!!find && layout !== 'Visual'}
+                        search={() => {
+                            if (find && layout !== 'Visual') {
+                                search(null);
+                                editor?.focus();
+                            } else findText();
+                        }}
                         undo={
                             history.undo
                                 ? () => editor?.trigger('tool', 'undo', null)
@@ -646,7 +648,7 @@ function Yeet() {
                         {sidebar && (
                             <>
                                 <Navigation
-                                    key={version}
+                                    key={projectSession}
                                     name={title || 'Files'}
                                     files={doc.files}
                                     active={active}
@@ -654,7 +656,7 @@ function Yeet() {
                                     choose={choose}
                                     folders={doc.createdFolders || []}
                                     media={doc.media || []}
-                                    preview={media?.name || ''}
+                                    preview={preview ? media?.name || '' : ''}
                                     create={
                                         doc.project ? createItem : undefined
                                     }
@@ -696,10 +698,10 @@ function Yeet() {
                                     )}
                                     {opened && (
                                         <Monaco
-                                            key={version}
+                                            key={projectSession}
                                             path={
                                                 'file:///yeet/' +
-                                                version +
+                                                projectSession +
                                                 '/' +
                                                 active
                                             }
@@ -751,7 +753,7 @@ function Yeet() {
                                 />
                             )}
                             <Visual
-                                key={version + ':' + root}
+                                key={projectSession + ':' + root}
                                 dock={preview && !media ? dock : null}
                                 storage={'yeet:' + doc.path + ':' + root}
                                 doc={{ files: doc.files, root }}
@@ -785,6 +787,13 @@ function Yeet() {
                                 {media ? (
                                     <MediaPreview
                                         key={media.name}
+                                        dock={preview ? dock : null}
+                                        storage={
+                                            'yeet:preview:' +
+                                            doc.path +
+                                            ':' +
+                                            media.name
+                                        }
                                         file={media.name}
                                         data={media.data}
                                         close={() => view(null)}
@@ -794,27 +803,6 @@ function Yeet() {
                         </div>
                     </main>
                     <footer>
-                        <button title={active} onClick={() => show(true)}>
-                            <FileText />
-                            <span className="truncate">{active}</span>
-                        </button>
-                        <span>{words.toLocaleString()} words</span>
-                        <span className="spacer" />
-                        {building ? (
-                            <span role="status">Compiling…</span>
-                        ) : (
-                            notice &&
-                            notice !== 'Saved' && (
-                                <span role="status" className="truncate">
-                                    {notice}
-                                </span>
-                            )
-                        )}
-                        {ready && (
-                            <button onClick={() => void quit(true)}>
-                                Install and Restart
-                            </button>
-                        )}
                         <button
                             disabled={building || busy}
                             onClick={() => void save()}
@@ -827,44 +815,90 @@ function Yeet() {
                                   ? 'Saved'
                                   : 'New file'}
                         </button>
+                        <button
+                            className="file-info"
+                            title={active}
+                            onClick={() => show(true)}
+                        >
+                            <FileText />
+                            <span className="truncate">{active}</span>
+                        </button>
+                        <span className="word-total">
+                            {words.toLocaleString()}{' '}
+                            {words === 1 ? 'word' : 'words'}
+                        </span>
+                        <span className="spacer" />
+                        {building ? (
+                            <span role="status">Compiling…</span>
+                        ) : (
+                            notice &&
+                            notice !== 'Saved' && (
+                                <span role="status" className="truncate">
+                                    {notice}
+                                </span>
+                            )
+                        )}
+                        {ready && (
+                            <button
+                                className="update-ready"
+                                onClick={() => void quit(true)}
+                            >
+                                Install and Restart
+                            </button>
+                        )}
                         <div
                             ref={setDock}
-                            hidden={!preview || !!media}
+                            hidden={!preview || (!media && !proof)}
                             className="visual-dock"
                         />
                     </footer>
                 </>
             )}
             {settings && (
-                <MacSheet title="Settings" close={() => configure(false)}>
-                    <FormRows>
-                        <FormRow label="Appearance">
-                            <button
-                                className="detail-link"
-                                onClick={() => theme(!dark)}
-                            >
-                                {dark ? <Moon /> : <Sun />}
-                                {dark ? 'Dark' : 'Light'}
-                            </button>
-                        </FormRow>
-                        <FormRow label="Yeet">
-                            <button
-                                className="detail-link"
-                                onClick={() =>
-                                    ready
-                                        ? void quit(true)
-                                        : void updates(true, updateStatus, () =>
-                                              downloaded(true),
-                                          )
-                                }
-                            >
-                                {ready
-                                    ? 'Install and Restart'
-                                    : 'Check for Updates'}
-                            </button>
-                        </FormRow>
-                    </FormRows>
-                    {progress && <small role="status">{progress}</small>}
+                <MacSheet
+                    title="Settings"
+                    size="settings"
+                    close={() => configure(false)}
+                >
+                    <div className="sheet-scroll">
+                        <SettingsCard title="General">
+                            <FormRow label="Appearance">
+                                <button
+                                    className="detail-link"
+                                    onClick={() => theme(!dark)}
+                                >
+                                    {dark ? <Moon /> : <Sun />}
+                                    {dark ? 'Dark' : 'Light'}
+                                </button>
+                            </FormRow>
+                        </SettingsCard>
+                        <SettingsCard title="Software Update">
+                            <FormRow label="Version">
+                                <span>{appVersion}</span>
+                            </FormRow>
+                            <FormRow label="Yeet">
+                                <button
+                                    className="detail-link"
+                                    onClick={() =>
+                                        ready
+                                            ? void quit(true)
+                                            : void updates(
+                                                  true,
+                                                  updateStatus,
+                                                  () => downloaded(true),
+                                              )
+                                    }
+                                >
+                                    {ready
+                                        ? 'Install and Restart'
+                                        : 'Check for Updates'}
+                                </button>
+                            </FormRow>
+                        </SettingsCard>
+                        <small className="update-progress" role="status">
+                            {progress}
+                        </small>
+                    </div>
                 </MacSheet>
             )}
             {issue && (

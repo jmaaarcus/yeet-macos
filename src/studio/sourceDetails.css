@@ -91,7 +91,7 @@
 .studio .picker-menu .mac-search {
     position: sticky;
     z-index: 1;
-    top: -10px;
+    top: -12px;
     padding: 5px 0;
     background: var(--paper);
 }
@@ -226,18 +226,6 @@
     user-select: text;
 }
 
-.studio .search-panel {
-    position: absolute;
-    z-index: 8;
-    inset: 8px 10px auto auto;
-    width: min(480px, 100% - 20px);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    box-shadow: 0 4px 14px #0002;
-}
-.studio .find-options summary { list-style: none; color: var(--fg); }
-.studio .find-options summary::-webkit-details-marker { display: none; }
-.studio .find-options label { font: 400 var(--body)/1.35 var(--ui-font); }
 .studio .assistant-panel .chosen-context {
     flex-wrap: nowrap;
     overflow-x: auto;

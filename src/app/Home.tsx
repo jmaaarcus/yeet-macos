@@ -57,6 +57,7 @@ export function Home({
         <>
             <ProjectsView
                 mark={mark}
+                appTitle="Yeet"
                 dark={dark}
                 theme={theme}
                 settings={settings}

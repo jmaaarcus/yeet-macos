@@ -11,13 +11,6 @@
     position: relative;
     overflow: hidden;
 }
-.yeet-code > .search-panel {
-    position: absolute;
-    z-index: 10;
-    top: 12px;
-    right: 14px;
-    max-width: calc(100% - 24px);
-}
 .yeet-error {
     white-space: pre-wrap;
     overflow: auto;
@@ -52,4 +45,61 @@
     .yeet footer {
         gap: 3px;
     }
+}
+.yeet .open-indicator {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ink);
+    flex: none;
+}
+.yeet .filetree button[aria-current=page] svg,
+.yeet .filetree button[data-preview=true] svg { color:var(--ink); }
+.yeet footer > button:first-child { flex:none; min-width:78px; justify-content:flex-start; }
+.yeet footer > button.file-info { min-width:44px; max-width:21vw; flex-shrink:1; }
+.yeet .visual-dock { width: min(45vw, 416px); }
+.yeet .visual-dock .pdf-tools {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) 95px 10px 28px 52px 28px;
+    font: 400 var(--caption)/1.3 var(--ui-font);
+    height: 28px;
+}
+.yeet .pdf-tools > .spacer { display:none; }
+.yeet .visual-dock .output,
+.yeet .visual-dock .opened-file {
+    min-width:0;
+    max-width:none;
+    display:flex;
+    align-items:center;
+    gap:4px;
+    color:var(--muted);
+}
+.yeet .visual-dock .output span, .yeet .opened-file span {
+    display:block;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    min-width:0;
+}
+.yeet .visual-dock .opened-file { padding-left:4px; }
+.yeet .visual-dock .opened-file svg { width:13px; height:13px; }
+.yeet .pagination { grid-column:2; font-variant-numeric:tabular-nums; }
+.yeet .pdf-tools .pagination input[type=number] {
+    height:24px;
+    background:var(--paper);
+    border-radius:var(--radius);
+}
+.yeet .update-progress {
+    display:block;
+    min-height:2.7em;
+    font:400 var(--caption)/1.35 var(--ui-font);
+    color:var(--muted);
+    text-align:center;
+}
+.yeet .settings-rows .detail-link { font:500 var(--body)/1.35 var(--ui-font); }
+@media (max-width: 960px) {
+    .yeet footer { gap:4px; padding-inline:6px; }
+    .yeet footer > button.file-info { max-width:17vw; }
+    .yeet .visual-dock { width: min(43vw,358px); }
+    .yeet footer:has(.visual-dock:not([hidden])):has(button.update-ready) .word-total { display:none; }
 }

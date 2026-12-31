@@ -10,6 +10,7 @@ A free LaTeX editor for Mac. Write on the left and inspect a PDF or figure on th
 - Drag Yeet into Applications. No account or subscription is needed.
 - Install MacTeX for PDF compilation. Yeet uses `latexmk` with XeLaTeX. You can edit, save and browse files without a TeX installation.
 - Choose Compile or press ⌘ Return. Yeet builds in a temporary directory with shell escape disabled. Projects that depend on custom build scripts may require a separate build.
+- Yeet uses private copy-on-write clones for project assets when the volume supports them. On other volumes, it makes temporary copies and checks available disk space. Large data files can stay alongside a manuscript.
 - Open Files to browse source, PDFs and images. Outline navigates document sections. Compiling switches the preview back to the new PDF.
 - Yeet checks for updates daily. You can also check in Settings and restart when ready.
 
@@ -22,6 +23,8 @@ pnpm install --frozen-lockfile
 pnpm tauri dev
 pnpm test
 cargo test --locked -p yeet
+# With MacTeX installed, include the compilation tests
+cargo test --locked -p yeet -- --include-ignored
 pnpm build:mac
 ```
 

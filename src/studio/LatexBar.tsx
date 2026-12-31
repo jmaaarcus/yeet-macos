@@ -27,6 +27,7 @@ type Props = {
     undo?: (() => void) | undefined;
     redo?: (() => void) | undefined;
     search: () => void;
+    finding?: boolean;
     format: () => void;
     home: () => void;
     sidebar: boolean;
@@ -62,7 +63,11 @@ export function LatexBar(p: Props) {
                         <Files />
                     </button>
                 )}
-                <button title="Find and replace (⌘F)" onClick={p.search}>
+                <button
+                    title="Find and replace (⌘F)"
+                    aria-pressed={!!p.finding}
+                    onClick={p.search}
+                >
                     <MagnifyingGlass />
                 </button>
                 <i />
