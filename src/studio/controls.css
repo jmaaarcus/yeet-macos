@@ -1,0 +1,503 @@
+.studio [hidden] {
+    display: none !important;
+}
+/* Keep the centre on the window axis even when Format is hidden.
+   Allow nine tools, ten gaps and two 13px dividers on either side. */
+header.projectbar {
+    --tool-side: 36px;
+    --wing: calc(9 * var(--tool-side) + 46px);
+    display: grid;
+    grid-template-columns: minmax(var(--wing), 1fr) minmax(0, max-content) minmax(var(--wing), 1fr);
+    padding-inline: var(--gutter);
+    gap: var(--gutter);
+    background: var(--paper);
+    user-select: none;
+}
+.workspace-title {
+    min-width: 0;
+    line-height: 30px;
+    font-weight: 600;
+    text-align: center;
+    cursor: default;
+}
+.project-actions, .project-tools {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 100%;
+    min-width: 0;
+}
+.native .project-actions { padding-left: 76px; }
+.project-tools { justify-content: flex-end; }
+.projectbar button {
+    /* WebKit undercounts flex-basis when measuring a group of icon buttons. */
+    width: var(--tool-side);
+    height: var(--tool-side);
+    flex: none;
+    padding: 0;
+    border-radius: var(--toolbar-radius);
+}
+.projectbar i:empty { flex: none; }
+.projectbar button:focus-visible { outline-offset: -2px; }
+.projectbar button:disabled { opacity: .35; }
+.projectbar svg { width: 20px; height: 20px; }
+.projectbar svg[data-symbol] { width: 22px; height: 22px; }
+.projectbar button:hover:not(:disabled, [aria-pressed=true]) { background: var(--hover); }
+.projectbar button[aria-pressed=true] { background: var(--tint); color: var(--ink); }
+.projectbar button:active:not(:disabled) { opacity: .72; }
+.studio footer {
+    height: 32px;
+    min-height: 32px;
+    gap: 8px;
+    font-variant-numeric: tabular-nums;
+}
+.studio footer button {
+    height: var(--inline);
+    padding-block: 0;
+    white-space: nowrap;
+}
+.studio .paneltitle {
+    height: 40px;
+    box-sizing: border-box;
+    padding: 6px var(--gutter);
+    gap: var(--gap);
+    background: var(--sub);
+}
+.studio :is(.paneltitle, .side-links, .overline, .folder-head, .search-line) button,
+.studio .outline-toggle {
+    min-width: var(--inline);
+    height: var(--inline);
+    padding: 0 4px;
+    border-radius: var(--radius);
+}
+.studio .paneltitle.project-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 0;
+    gap: 0;
+}
+.studio .project-tabs button[role='tab'] {
+    height: 100%;
+    width: 100%;
+    position: relative;
+    font: inherit;
+    color: var(--muted);
+    background: transparent;
+    outline-offset: -3px;
+}
+.studio .project-tabs button[role='tab']:hover:not([aria-selected='true']) { color: var(--fg); }
+.studio .project-tabs button[aria-selected='true'] { color: var(--ink); }
+.studio .project-tabs button[aria-selected='true']::after {
+    content: '';
+    position: absolute;
+    bottom: -1px;
+    inset-inline: var(--gutter);
+    height: 2px;
+    border-radius: 2px;
+    background: var(--ink);
+}
+.studio .paneltitle .row {
+    gap: 2px;
+}
+.studio .paneltitle svg,
+.studio .folder-head svg {
+    width: 16px;
+    height: 16px;
+}
+.studio .sidebar .filename,
+.studio .section > .toc {
+    min-height: 32px;
+    height: 32px;
+    padding-block: 0;
+}
+.studio :is(.sidebar .filename, .section > .toc, .writer-outline button, .folder-head button):hover:not(:disabled, [aria-pressed=true]) {
+    border-radius: var(--radius);
+    background: var(--hover);
+}
+.studio .toc span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.studio .toc small {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+.section.drag-target {
+    border-radius: var(--radius);
+    box-shadow: inset 0 -2px var(--ink);
+    background: var(--tint);
+}
+.studio .pad,
+.studio .outline,
+.studio .files-panel,
+.library-inner {
+    padding: var(--gutter);
+}
+.studio aside {
+    container-type: inline-size;
+}
+.studio .sidebar,
+.studio .tools {
+    min-width: 0;
+}
+.studio .tools > .scroll {
+    overflow-x: hidden;
+}
+.studio .form {
+    gap: var(--gap);
+}
+.studio .form > .row:not(.citation-line, .cite-controls),
+.pair,
+.studio .home-actions,
+.side-links {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    gap: var(--gap);
+}
+.studio .form > .row > * {
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+}
+.studio .form > .row:not(.citation-line, .cite-controls) > :only-child {
+    grid-column: 1/-1;
+}
+.studio .form > .row:not(.citation-line, .cite-controls):has(> :nth-child(3)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.studio .form :is(select, input:not([type='checkbox'], [type='file'])),
+.studio .pair select,
+.studio .form :is(button:not(.result, .close), .action),
+.studio .return-essay,
+.account-form input:not([type='checkbox'], .monaco-editor *) {
+    min-height: var(--control);
+    height: var(--control);
+    border-radius: var(--radius);
+    padding-block: 0;
+    line-height: 1.25;
+    min-width: 0;
+    flex-shrink: 0;
+    font-size: 13px;
+}
+.studio .form .row > button:not(.result) {
+    padding-inline: 5px;
+}
+.studio .form textarea { border-radius: var(--radius); }
+.studio .form > button.primary, .studio .form .row > button.primary {
+    border-radius: 100px;
+    font-weight: 600;
+}
+.studio .form > button:not(.result), .studio .form .pair button {
+    height: auto;
+    min-height: var(--control);
+    padding-block: 6px;
+}
+.studio .tools .form button.result,
+.studio .sidebar .form button.result {
+    flex-shrink: 0;
+    width: 100%;
+    padding: 9px 10px;
+    border-radius: var(--radius);
+}
+.studio .files-panel .return-essay {
+    margin-bottom: var(--gutter);
+    background: var(--tint);
+    width: 100%;
+    color: var(--ink);
+}
+.studio aside details > summary {
+    font-weight: 500;
+    cursor: pointer;
+    padding: 7px 0;
+    overflow-wrap: anywhere;
+}
+.studio aside :is(p, small, code) {
+    overflow-wrap: anywhere;
+}
+.studio .form .cite-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(56px, 0.75fr) minmax(74px, 1fr);
+    gap: 6px;
+}
+.studio .form .cite-controls > * {
+    padding-inline: 5px;
+}
+.library-panel {
+    position: relative;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+}
+.library-inner {
+    overflow: auto;
+    min-height: 0;
+}
+.library-panel .form.library-inner {
+    gap: 0;
+}
+.studio .citation-line {
+    gap: 6px;
+    height: 72px;
+    flex-shrink: 0;
+    border-bottom: 1px solid var(--line);
+}
+.studio .tools .citation-line button.result {
+    display: flex;
+    justify-content: center;
+    gap: 4px;
+    padding: 8px 4px;
+    border: none;
+    background: transparent;
+    min-width: 0;
+    flex: 1;
+    height: 71px;
+}
+.studio .tools .citation-line button.result:hover {
+    background: var(--hover);
+}
+.studio .tools .citation-line button b,
+.paper-hit button b {
+    -webkit-line-clamp: 2;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font:
+        500 13px/18px -apple-system,
+        BlinkMacSystemFont,
+        sans-serif;
+}
+.citation-line .result span {
+    display: block;
+    width: 100%;
+    font-size: 12px;
+    line-height: 16px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.reference-preview {
+    user-select: text;
+    padding: 10px;
+    line-height: 1.5;
+    background: var(--paper);
+    border-radius: var(--radius);
+}
+.studio .reference-fix .row > label {
+    flex: 1;
+}
+@container (max-width:319px) {
+    .studio
+        .form
+        > .row:not(.citation-line, .cite-controls):has(> :nth-child(3)):not(
+            :has(button[title='Move up'])
+        ),
+    .studio .reference-fix > .row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+.studio .selection-menu,
+.find-options label {
+    position: fixed;
+    z-index: 100;
+    padding: 6px;
+    gap: 1px;
+    background: var(--paper);
+    color: var(--fg);
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    box-shadow: 0 6px 20px #0000001f;
+}
+.studio .selection-menu button {
+    justify-content: flex-start;
+    background: transparent;
+    border: 0;
+    width: 100%;
+}
+.studio .selection-menu button:hover {
+    background: var(--hover);
+}
+.studio .manuscript {
+    container-type: inline-size;
+}
+.studio .search-panel {
+    padding: 6px 8px;
+    gap: 4px;
+}
+.search-panel .search-line {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr) 28px 28px 28px;
+    gap: 4px;
+}
+.search-panel .search-field {
+    height: 28px;
+}
+.studio .search-panel .replace-line {
+    padding: 0 0 0 32px;
+    grid-template-columns: minmax(0, 1fr) 76px 76px;
+}
+.studio .search-panel .search-line:not(.replace-line) {
+    grid-template-columns: 28px minmax(0, 1fr) 48px 48px 52px;
+}
+.find-options {
+    position: relative;
+}
+.find-options summary {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    cursor: pointer;
+}
+.find-options label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    position: absolute;
+    top: 28px;
+    right: 0;
+    width: max-content;
+    padding: 8px;
+}
+@container (max-width:455px) {
+    .studio .search-panel .search-line:not(.replace-line) {
+        grid-template-columns: 28px minmax(0, 1fr) 28px 28px 28px;
+    }
+    .studio .search-panel .replace-line {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .replace-line .search-field {
+        grid-column: 1/-1;
+    }
+}
+@container (max-width:325px) {
+    .studio .search-panel .search-line:not(.replace-line) {
+        grid-template-columns: minmax(0, 1fr) 28px 28px 28px;
+    }
+    .search-panel .search-field {
+        grid-column: 1/-1;
+        grid-row: 1;
+    }
+    .studio .search-panel .replace-line {
+        padding: 0;
+    }
+}
+.studio .prose {
+    align-items: center;
+    background: var(--paper);
+}
+.studio .prose > .search-panel {
+    width: 100%;
+}
+.studio .prose > input,
+.studio .prose > textarea {
+    margin: 0;
+    width: 100%;
+    max-width: 74ch;
+    border: 0;
+    border-radius: 0;
+    padding: 12px clamp(18px, 6cqw, 48px);
+    background: transparent;
+    outline: none;
+    box-shadow: none;
+    font: 18px/30px var(--serif);
+    color: var(--fg);
+}
+.studio .prose > input {
+    max-width: calc(74ch * 18 / 30);
+    font: 600 30px/38px var(--serif);
+    padding-block: clamp(22px, 6cqw, 48px) 10px;
+    flex-shrink: 0;
+}
+.studio .prose > textarea {
+    flex: 1;
+    resize: none;
+    min-height: 0;
+    overflow-wrap: break-word;
+    padding-bottom: 25vh;
+    tab-size: 4;
+}
+.studio .prose > :is(input, textarea) {
+    max-width: 742px;
+}
+.studio .prose > :is(input, textarea)::placeholder {
+    color: var(--muted);
+    opacity: 0.7;
+}
+@media (max-width: 860px) {
+    header.projectbar { --tool-side: 32px; --gutter: 6px; }
+}
+@media (max-width: 710px) {
+    header.projectbar {
+        display: flex;
+        justify-content: space-between;
+        overflow-x: auto;
+    }
+    .project-actions, .project-tools { flex: none; }
+    .projectbar i:empty, .workspace-title { display: none; }
+}
+
+.diff {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.85;
+    user-select: text;
+}
+.studio .form .diff button {
+    display: inline;
+    border: 0;
+    background: none;
+    min-height: 0;
+    height: auto;
+    border-radius: 3px;
+    text-align: left;
+    padding: 0;
+    white-space: inherit;
+    font: inherit;
+    color: inherit;
+    overflow-wrap: anywhere;
+}
+.diff button del {
+    color: var(--red);
+    background: color-mix(in srgb, var(--red) 13%, transparent);
+}
+.diff button ins {
+    color: var(--ink);
+    background: var(--tint);
+    text-decoration: none;
+}
+.diff button[aria-pressed='false'] ins {
+    opacity: 0.45;
+    text-decoration: line-through;
+}
+.diff button[aria-pressed='false'] del {
+    color: var(--fg);
+    text-decoration: none;
+    background: transparent;
+}
+.studio progress {
+    width: 100%;
+    accent-color: var(--ink);
+}
+
+.media-preview {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    position: relative;
+    overflow: hidden;
+    min-width: 0;
+    min-height: 0;
+    background: var(--desk);
+}
+.media-preview .paneltitle { font-variant-numeric: tabular-nums; }
+.media-preview .paneltitle > :not(.truncate, .spacer) { flex: none; }
+.media-preview .paneltitle .truncate { min-width: 0; }
+.media-preview > :is(.mac-loading, .mac-notice) { margin: var(--gutter) auto; }
+.image-scroll { flex: 1; min-height: 0; overflow: auto; }
+.image-scroll img { display: block; object-fit: contain; padding: var(--gutter); }

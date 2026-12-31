@@ -1,0 +1,55 @@
+.yeet header.projectbar {
+    --wing: calc(5 * var(--tool-side) + 94px);
+    align-items: center;
+}
+.yeet .outline p {
+    color: var(--muted);
+    padding: 10px;
+}
+.yeet-code {
+    min-width: 0;
+    position: relative;
+    overflow: hidden;
+}
+.yeet-code > .search-panel {
+    position: absolute;
+    z-index: 10;
+    top: 12px;
+    right: 14px;
+    max-width: calc(100% - 24px);
+}
+.yeet-error {
+    white-space: pre-wrap;
+    overflow: auto;
+    max-height: 50vh;
+    color: var(--fg);
+    font: 12px/1.5 var(--mono);
+    user-select: text;
+}
+.yeet .monaco-editor * {
+    letter-spacing: normal;
+}
+.yeet .work [role='separator'] {
+    z-index: 3;
+}
+@media (max-width: 950px) {
+    .yeet header.projectbar {
+        --tool-side: 32px;
+        --gutter: 6px;
+    }
+}
+@media (max-width: 800px) {
+    .yeet .work {
+        display: grid;
+    }
+    .yeet .work .sidebar {
+        position: static;
+        width: auto;
+    }
+    .yeet .work > [role='separator'] {
+        display: block;
+    }
+    .yeet footer {
+        gap: 3px;
+    }
+}

@@ -1,0 +1,357 @@
+/* Interface metrics from LilypadCore/macOSStyle.swift. Never scale the document. */
+:root {
+    --ui-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --body: 13px;
+    --caption: 12px;
+    --small: 11px;
+    --headline: 15px;
+    --control: 34px;
+    --inline: 28px;
+    --radius: 12px;
+    --group-radius: 18px;
+    --gutter: 12px;
+    --gap: 8px;
+    --inset: 18px;
+    --row-inset: 13px;
+    --row-gap: 10px;
+    --paper: #fff;
+    --sub: #f5f5f7;
+    --desk: #e9e9ed;
+    --fg: #202024;
+    --muted: #64646a;
+    --red: #c12d28;
+    --ink: var(--mac-accent, #0768d4);
+    --line: color-mix(in srgb, var(--fg) 10%, transparent);
+    --hover: color-mix(in srgb, var(--fg) 5%, transparent);
+    --toolbar-radius: 14px;
+    --pressed: color-mix(in srgb, var(--fg) 7%, transparent);
+    --fill: color-mix(in srgb, var(--ink) 88%, black);
+    --tint: color-mix(in srgb, var(--ink) 14%, var(--paper));
+    color-scheme: light;
+    accent-color: var(--ink);
+    font: 400 var(--body)/1.35 var(--ui-font);
+    color: var(--fg);
+    background: var(--paper);
+}
+:root[data-theme='dark'] {
+    color-scheme: dark;
+    --paper: #2c2c2e;
+    --sub: #212123;
+    --desk: #363638;
+    --fg: #f1f1f4;
+    --muted: #b0b0b8;
+    --red: #ff716b;
+    --ink: var(--mac-accent, #65adff);
+    --fill: color-mix(in srgb, var(--ink) 74%, black);
+}
+.display-title {
+    font: 700 24px/1.2 ui-rounded, 'SF Pro Rounded', var(--ui-font);
+}
+button.icon-button {
+    width: var(--inline);
+    height: var(--inline);
+    padding: 0;
+    border: 0;
+    border-radius: min(var(--radius), 50%);
+}
+.icon-button svg {
+    width: 16px;
+    height: 16px;
+}
+.mac-search {
+    position: relative;
+    width: 100%;
+    flex: none;
+    color: var(--muted);
+}
+/* WebKit sizes the insertion point from the first inline box. Use the text
+   metrics for empty inputs and avoid the native search decoration at offset 0. */
+.studio input:not(:where(.monaco-editor *)):is([type='text'], [type='email'], [type='password'], [type='search'], :not([type])),
+.studio textarea:not(.monaco-editor *),
+.account-form input {
+    -webkit-appearance: none;
+    appearance: none;
+    cursor: text;
+    caret-color: var(--fg);
+    text-indent: 0;
+    -webkit-user-select: text;
+    user-select: text;
+}
+:is(.studio, .account-form) :is(input, textarea)::placeholder {
+    font: inherit;
+    line-height: inherit;
+}
+.studio .mac-search input[type="text"][role='searchbox'] {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    height: var(--control);
+    min-height: var(--control);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 0 10px;
+    font: 400 var(--body)/18px var(--ui-font);
+    color: var(--fg);
+    background: var(--paper);
+}
+.mac-notice, .mac-empty, .mac-loading {
+    overflow-wrap: anywhere;
+    color: var(--muted);
+    font-size: var(--caption);
+}
+.mac-empty { padding: var(--gutter) 0; text-align: center; }
+.mac-notice.danger { color: var(--red); }
+.mac-loading { display: inline-flex; align-items: center; gap: var(--gap); }
+.mac-loading::before {
+    content: '';
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .mac-loading::before { animation: mac-spin .8s linear infinite; }
+}
+@keyframes mac-spin { to { transform: rotate(1turn); } }
+
+/* A single vertical inset prevents WebKit from stretching short sheets. */
+dialog.mac-sheet {
+    --sheet-width: 440px;
+    position: fixed;
+    inset: 50% auto auto 50%;
+    transform: translate(-50%, -50%);
+    margin: 0;
+    width: min(var(--sheet-width), 100vw - 36px);
+    height: fit-content;
+    max-height: min(640px, 100dvh - 36px);
+    padding: var(--inset);
+    border: 0;
+    border-radius: 24px;
+    color: var(--fg);
+    background: var(--sub);
+    box-shadow: 0 9px 24px #0002;
+    font: 400 var(--body)/1.35 var(--ui-font);
+    overflow: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+}
+.mac-sheet[open], .sheet-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gutter);
+    min-height: 0;
+}
+.mac-sheet::backdrop { background: #11182733; }
+.mac-sheet[data-size='settings'] { --sheet-width: 438px; gap: var(--gap); }
+.mac-sheet[data-size='prompt'] { --sheet-width: 344px; }
+.mac-sheet[data-size='large'] { --sheet-width: 560px; }
+.mac-sheet[data-size='preview'] {
+    --sheet-width: 926px;
+    height: min(680px, 100dvh - 36px);
+    max-height: none;
+}
+.sheet-heading {
+    position: relative;
+    flex: none;
+    padding: 0 38px;
+    text-align: center;
+}
+.sheet-heading h2 {
+    font: 600 var(--body)/30px var(--ui-font);
+    outline: none;
+}
+.sheet-heading .icon-button {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 30px;
+    height: 30px;
+    background: var(--pressed);
+    color: var(--muted);
+}
+.sheet-heading svg { width: 13px; height: 13px; }
+.sheet-scroll {
+    flex: 0 1 auto;
+    min-height: 44px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
+}
+.sheet-scroll > * { flex: none; }
+.form-rows {
+    background: var(--paper);
+    border-radius: var(--group-radius);
+    padding-inline: var(--row-inset);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 6%, transparent);
+    flex: none;
+}
+.form-rows > :not([hidden]) ~ :not([hidden]) { border-top: 1px solid var(--line); }
+.form-rows > button:not([hidden]) ~ button:not([hidden]) {
+    border-top: 0;
+    position: relative;
+}
+.form-rows > button:not([hidden]) ~ button:not([hidden])::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto;
+    height: 1px;
+    background: var(--line);
+    pointer-events: none;
+}
+.form-rows > button:not(.project):hover:not(:disabled) { background: var(--hover); }
+.form-row, button.form-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--row-gap);
+    min-height: 44px;
+    width: 100%;
+    font: inherit;
+    text-align: left;
+    padding: 0;
+    border: none;
+}
+button.form-row { border-radius: var(--radius); }
+.row-value {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--gap);
+    font-weight: 500;
+    text-align: right;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}
+.row-value:has(input) { flex: 1; }
+.row-value input[type='text'] {
+    border: 0;
+    text-align: end;
+    height: var(--control);
+    font-weight: 500;
+    padding: 0 3px;
+}
+.mac-sheet[data-size='settings'] .sheet-scroll { gap: var(--gutter); }
+.settings-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    min-width: 0;
+}
+.studio .settings-card h3 {
+    margin: 0;
+    padding-left: 4px;
+    color: var(--muted);
+    font: 600 var(--body)/1.35 var(--ui-font);
+}
+.settings-card .row-value { color: var(--muted); }
+.settings-card .settings-rows button.settings-action {
+    display: flex;
+    justify-content: flex-start;
+    text-align: left;
+    width: 100%;
+    padding-inline: 0;
+    font: 500 var(--body)/1.35 var(--ui-font);
+}
+.settings-card button.settings-action:hover:not(:disabled) {
+    background: transparent;
+    text-decoration: underline;
+}
+.settings-rows { padding-block: 4px; }
+.settings-rows > * { padding-block: 9px; min-height: 0; }
+.settings-rows .row-value { flex-wrap: wrap; }
+.settings-rows .form-row > :first-child { flex-shrink: 0; }
+.settings-rows .mac-loading { min-height: 18px; }
+.settings-rows .mac-notice { width: 100%; }
+.settings-rows .account-email { color: var(--muted); }
+.settings-rows button, button.form-row { color: var(--ink); }
+.settings-rows button {
+    margin-block: -5px;
+    min-height: 28px;
+    padding: 4px;
+}
+.settings-rows button[aria-expanded=true] { background: var(--tint); }
+.settings-rows .row-value:has(button) { gap: 10px; }
+.form-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    flex: none;
+    gap: var(--gap);
+}
+.form-actions button, button.mac-action, .home-actions button, .account-form .primary {
+    min-height: var(--control);
+    min-width: 80px;
+    padding: 7px 12px;
+    border-radius: 100px;
+    font: 600 var(--body)/1.25 var(--ui-font);
+}
+.form-actions .cancel, .form-actions .destructive {
+    color: var(--red);
+    background: var(--pressed);
+}
+.form-actions .destructive { background: color-mix(in srgb, var(--red) 12%, transparent); }
+.mac-sheet :focus-visible:not(h2), .form-rows :focus-visible { outline-offset: -2px; }
+
+
+.new-project .form-row > span { flex: none; }
+.new-project .row-value { flex: 1; }
+.new-project button.picker-value {
+    color: var(--fg);
+    padding: 0 3px;
+    justify-content: flex-end;
+    width: 100%;
+    min-width: 0;
+    min-height: 42px;
+    background: transparent;
+    font: 500 var(--body)/1.35 var(--ui-font);
+}
+.new-project button.picker-value:hover:not(:disabled),
+.new-project button.picker-value[aria-expanded=true],
+.new-project button.destination { color: var(--ink); }
+.picker-value span {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+}
+.destination span { text-align: right; }
+.new-project .picker-value svg { width: 12px; height: 14px; }
+.new-project .destination svg { width: 16px; height: 16px; }
+@supports not selector(:popover-open) {
+    dialog.mac-sheet.new-project { inset: 0; margin: auto; transform: none; }
+}
+.picker-menu {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    color: var(--fg);
+    z-index: 1;
+    background: var(--paper);
+    width: min(280px, 100vw - 16px);
+    max-height: min(420px, var(--menu-space, 100dvh - 16px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 10px;
+    border-radius: 22px;
+    border: 1px solid var(--line);
+    box-shadow: 0 4px 14px #0002;
+}
+.studio .picker-menu button[role]:not(.tool-icon) {
+    width: 100%;
+    height: auto;
+    min-height: var(--control);
+    padding: 6px 9px;
+    color: var(--fg);
+    text-align: left;
+    border-radius: var(--radius);
+    font: 400 var(--body)/1.3 var(--ui-font);
+    justify-content: flex-start;
+}
+.picker-menu button:hover:not(:disabled), .picker-menu button:focus-visible { background: var(--hover); }
+.studio .picker-menu button[role][aria-checked=true]:not(.tool-icon) { font-weight: 600; }
+.studio .picker-menu button.upload-choice[role]:not(.tool-icon) { color: var(--ink); }
+.picker-menu svg, .picker-menu i { width: 12px; height: 12px; flex: none; color: var(--ink); }
