@@ -71,10 +71,22 @@ jobs:
           $built = Get-Item -LiteralPath "target/release/yeet.exe"
           $installed = Get-Item -LiteralPath $exe
           $built, $installed | Format-Table FullName, Length
-          $expected = (Get-FileHash -LiteralPath $built.FullName).Hash
-          $actual = (Get-FileHash -LiteralPath $installed.FullName).Hash
-          Write-Host "Built $expected, installed $actual"
-          if (!$expected -or $actual -ne $expected) { throw "Installed binary mismatch" }
+          # Tauri 2 sets the NSIS marker before packaging, then restores the
+          # original executable. Verify every byte against that one expected change.
+          @'
+          const fs = require("node:fs")
+          const assert = require("node:assert/strict")
+          const crypto = require("node:crypto")
+          const expected = fs.readFileSync(process.argv[2])
+          const installed = fs.readFileSync(process.argv[3])
+          const offset = expected.indexOf("__TAURI_BUNDLE_TYPE_VAR_UNK")
+          assert(offset >= 0, "Missing Tauri bundle marker")
+          expected.write("__TAURI_BUNDLE_TYPE_VAR_NSS", offset, "ascii")
+          const sha = data => crypto.createHash("sha256").update(data).digest("hex")
+          console.log("Built " + sha(expected) + ", installed " + sha(installed))
+          assert(expected.equals(installed), "Installed binary mismatch")
+          '@ | node - $built.FullName $installed.FullName
+          if ($LASTEXITCODE) { throw "Failed to verify installed application" }
           $app = Start-Process $exe -PassThru
           try {
             foreach ($n in 1..45) {
