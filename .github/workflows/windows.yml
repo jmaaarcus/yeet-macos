@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
@@ -38,17 +38,43 @@ jobs:
         run: cargo test --locked --release -p yeet
       - name: Build per-user NSIS installer
         run: pnpm build:windows
+      - name: Cache compiled dependencies
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+          key: windows-msvc-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+      - name: Compile a two-file project through Yeet with TeX Live
+        shell: pwsh
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP "tinytex.exe"
+          $url = "https://github.com/rstudio/tinytex-releases/releases/download/v2026.12.04/TinyTeX-windows-v2026.12.04.exe"
+          curl.exe --fail --location --retry 3 $url -o $package
+          if ((Get-FileHash $package).Hash -ne '4637f6112755e605ff26c2144e64b3e2642148d9d294838e493ab812c047811b') { throw "Bad TeX archive" }
+          7z x $package "-o$env:RUNNER_TEMP" -y | Out-Null
+          if ($LASTEXITCODE) { throw "Cannot extract TinyTeX" }
+          $env:PATH = "$env:RUNNER_TEMP\TinyTeX\bin\windows;$env:PATH"
+          Get-Command latexmk.exe, xelatex.exe
+          cargo test --locked --release -p yeet -- --ignored --exact tests::latex_project
       - name: Install and launch Yeet in a clean Windows profile
         shell: pwsh
         run: |
           $file = @(Get-ChildItem target/release/bundle/nsis/*-setup.exe)
           if ($file.Count -ne 1) { throw "Expected one installer" }
           $version = (Get-Content package.json | ConvertFrom-Json).version
-          $out = Join-Path $env:RUNNER_TEMP "YeetSmoke"
-          $installer = Start-Process $file[0].FullName -ArgumentList "/S", "/D=$out" -PassThru
+          $out = Join-Path $env:LOCALAPPDATA "Yeet"
+          $installer = Start-Process $file[0].FullName -ArgumentList "/S" -PassThru
           if (-not $installer.WaitForExit(180000) -or $installer.ExitCode -ne 0) { throw "Install failed" }
           $exe = Join-Path $out "yeet.exe"
-          if ((Get-FileHash $exe).Hash -ne (Get-FileHash target/release/yeet.exe).Hash) { throw "Installed binary mismatch" }
+          $built = Get-Item -LiteralPath "target/release/yeet.exe"
+          $installed = Get-Item -LiteralPath $exe
+          $built, $installed | Format-Table FullName, Length
+          $expected = (Get-FileHash -LiteralPath $built.FullName).Hash
+          $actual = (Get-FileHash -LiteralPath $installed.FullName).Hash
+          Write-Host "Built $expected, installed $actual"
+          if (!$expected -or $actual -ne $expected) { throw "Installed binary mismatch" }
           $app = Start-Process $exe -PassThru
           try {
             foreach ($n in 1..45) {

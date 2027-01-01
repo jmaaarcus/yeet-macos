@@ -776,9 +776,17 @@ fn main() {
                 // checks every open draft before leaving the app.
                 file.remove_at(0)?;
                 #[cfg(windows)]
+                file.remove_at(file.items()?.len() - 1)?;
+                file.append(&MenuItem::with_id(
+                    app,
+                    "yeet.close",
+                    "Close Tab",
+                    true,
+                    Some("CmdOrCtrl+W"),
+                )?)?;
+                #[cfg(windows)]
                 {
                     // Route Quit through the same pending-draft check as window close.
-                    file.remove_at(0)?;
                     file.append(&PredefinedMenuItem::separator(app)?)?;
                     file.append(&MenuItem::with_id(
                         app,
@@ -788,13 +796,6 @@ fn main() {
                         None::<&str>,
                     )?)?;
                 }
-                file.append(&MenuItem::with_id(
-                    app,
-                    "yeet.close",
-                    "Close Tab",
-                    true,
-                    Some("CmdOrCtrl+W"),
-                )?)?;
                 for (pos, (id, title, key)) in [
                     ("new", "New Project…", "CmdOrCtrl+N"),
                     ("file", "Open File…", "CmdOrCtrl+O"),
