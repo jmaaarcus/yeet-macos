@@ -73,6 +73,8 @@ beforeEach(() => {
         if (cmd === 'open_project' && args?.kind?.startsWith('recent:'))
             return project(args.kind.split('/').at(-1)!);
         if (cmd === 'save_project') return true;
+        if (cmd === 'editor_fonts') return [];
+        if (cmd === 'tex_distributions') return { options: [], selected: null, tools: [] };
         return null;
     });
 });
@@ -577,6 +579,7 @@ it('shows one Appearance menu inside Settings, follows macOS live and remembers 
     fireEvent.click(await screen.findByLabelText('Settings'));
     const sheet = within(screen.getByRole('dialog'));
     expect(sheet.queryByText('Yeet')).toBeNull();
+    await sheet.findByRole('button', { name: 'Unavailable' });
     expect(sheet.queryByRole('status')).toBeNull();
     expect(sheet.getByText('Check for Updates').closest('.row-value')).toBeNull();
     const picker = () => sheet.getByRole('button', { name: 'Appearance' });

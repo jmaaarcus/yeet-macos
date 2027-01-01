@@ -15,6 +15,7 @@ import {
     type TextClick,
 } from './pdfPosition';
 import type { Proof } from './proof';
+import { mapTexPosition } from './texPosition';
 import { linkedFiles } from '../../local/tex-root.mjs';
 
 export type SourceHit = { file: string; line: number; generated?: boolean };
@@ -88,17 +89,7 @@ export function sourcePosition(
             .filter((i) => original[i] && match(original[i]!, true) >= 0);
         if (nearby.length === 1) index = nearby[0]!;
     }
-    // An edit between the last build and this click can shift all later rows.
-    // If the row itself disappeared, don't jump into unrelated new content.
-    const lines = before === text ? original : text.split('\n');
-    if (before !== text) {
-        const row = original[index]!;
-        const matches = lines.flatMap((l, i) => (l === row ? [i] : []));
-        if (!matches.length) return null;
-        if (matches.length === 1) index = matches[0]!;
-        else if (lines[index] !== row) return null;
-    }
-    const line = lines[index]!;
+    const line = original[index]!;
     let column = -1;
     if (hit.generated || /\\(?:tableofcontents|listoftables|listoffigures)\b/.test(line))
         column = line.search(
@@ -106,7 +97,11 @@ export function sourcePosition(
         );
     else if (match) column = match(line);
     if (column === -1) column = Math.max(0, line.search(/\S/));
-    const from = lines.slice(0, index).reduce((offset, l) => offset + l.length + 1, column);
+    const mapped = mapTexPosition(before, text, { line: index + 1, column: column + 1 });
+    if (!mapped) return null;
+    const lines = before === text ? original : text.split('\n');
+    const from = lines.slice(0, mapped.line - 1)
+        .reduce((offset, l) => offset + l.length + 1, mapped.column - 1);
     return { file, from, to: from };
 }
 
@@ -133,15 +128,8 @@ export function fromText(proof: Proof, fragment: Fragment): SourceHit | null {
     return found;
 }
 
-// Track insertions before the clicked line since the last successful build.
 export function snapshotLine(before: string, live: string, line: number) {
-    if (before === live) return line;
-    const target = live.split('\n')[line - 1];
-    if (!target) return null;
-    const lines = before.split('\n');
-    if (lines[line - 1] === target) return line;
-    const at = lines.indexOf(target);
-    return at >= 0 && lines.lastIndexOf(target) === at ? at + 1 : null;
+    return mapTexPosition(live, before, { line, column: 1 })?.line ?? null;
 }
 
 export function useSourceNavigation(
@@ -172,19 +160,33 @@ export function useSourceNavigation(
             const current = () => sequence.current === token;
             if (!query) return;
             message('');
-            const { file, column, text } = query;
+            const { file } = query;
             const before = preview.files[file];
-            if (before === undefined) return;
-            const line = snapshotLine(before, files[file]!, query.line);
+            if (before === undefined) {
+                message('No PDF match. Compile to refresh positions.');
+                return;
+            }
+            const live = files[file]!;
+            const mapped = mapTexPosition(live, before, query);
+            if (!mapped) {
+                setSpot(null);
+                message('This line has no PDF position yet. Compile to refresh positions.');
+                return;
+            }
+            const column = mapped.column;
+            // SyncTeX and PDF text both refer to the successful build.
+            const text = live !== before && query.text === live.split('\n')[query.line - 1]
+                ? before.split('\n')[mapped.line - 1]!
+                : query.text;
             setSpot({
                 key: preview.key,
                 async locate(pdf) {
                     const boxes =
-                        preview.syncId && line
+                        preview.syncId
                             ? await invoke<PdfBox[] | null>('pdf_at', {
                                   id: preview.syncId,
                                   file,
-                                  line,
+                                  line: mapped.line,
                                   column,
                               }).catch(() => null)
                             : null;
@@ -250,8 +252,11 @@ export function useSourceNavigation(
               ]);
               if (token !== sequence.current) return;
               message('');
-              const hit = mapped ?? (fragment && fromText(proof, fragment));
-              const position = hit && sourcePosition(proof, { files }, hit, fragment);
+              let position = mapped && sourcePosition(proof, { files }, mapped, fragment);
+              if (!position && fragment) {
+                  const hit = fromText(proof, fragment);
+                  if (hit) position = sourcePosition(proof, { files }, hit, fragment);
+              }
               if (position) jump(position);
               else message('No source match. Compile to refresh positions.');
           };

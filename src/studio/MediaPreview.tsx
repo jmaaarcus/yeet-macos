@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { PdfView } from '../components/editor/pdf-view';
+import { usePreviewPan } from '../components/editor/preview-pan';
+import { previewPercent, usePreviewPinch } from '../components/editor/preview-pinch';
 import { from64 } from './io';
 import { Loading, Notice } from './MacControls';
 import { PreviewControls } from './PreviewControls';
@@ -31,13 +33,7 @@ export function MediaPreview({ file, data, dock, storage }: Props) {
     const encoded = data;
     const [problem, warn] = useState('');
     const [zoom, setZoom] = useState(() =>
-        Math.max(
-            100,
-            Math.min(
-                400,
-                Number(readPosition(storage + ':zoom')) || 100,
-            ),
-        ),
+        previewPercent(Number(readPosition(storage + ':zoom'))),
     );
     const [target, go] = useState(() => ({
         number: Math.max(1, Number(readPosition(storage + ':page')) || 1),
@@ -49,6 +45,11 @@ export function MediaPreview({ file, data, dock, storage }: Props) {
     }, [storage, zoom, page]);
     const isPDF = /\.pdf$/i.test(file);
     const mime = imageTypes[file.split('.').at(-1)!.toLowerCase()];
+    const imageScroll = useRef<HTMLDivElement>(null);
+    const zoomed = !!mime && !!encoded && zoom > 100;
+    const pan = usePreviewPan(imageScroll, zoomed ? 'zoomed' : null);
+    const applyPinch = usePreviewPinch(imageScroll, zoom, mime && encoded ? setZoom : undefined);
+    useLayoutEffect(() => { applyPinch(); }, [applyPinch, zoom]);
     const pdf = useMemo(
         () => (isPDF && encoded ? { bytes: from64(encoded), key: crypto.randomUUID() } : null),
         [isPDF, encoded],
@@ -65,7 +66,6 @@ export function MediaPreview({ file, data, dock, storage }: Props) {
                             go={(number) => go({ number })}
                             percent={zoom}
                             setPercent={setZoom}
-                            max={400}
                         />
                     </div>,
                     dock,
@@ -79,6 +79,7 @@ export function MediaPreview({ file, data, dock, storage }: Props) {
                         source={pdf.bytes}
                         docKey={pdf.key}
                         zoom={zoom / 100}
+                        onZoomPercent={setZoom}
                         onPage={position}
                         edgeToEdge
                         jumpPage={target}
@@ -88,10 +89,18 @@ export function MediaPreview({ file, data, dock, storage }: Props) {
             ) : !mime || !encoded ? (
                 <Notice error>{unavailable}</Notice>
             ) : (
-                <div className="image-scroll">
+                <div className="image-scroll" ref={imageScroll} data-zoomed={zoomed || undefined} {...pan}>
                     <img
                         alt={file}
-                        style={{ width: zoom + '%', height: zoom + '%' }}
+                        draggable={zoomed ? false : undefined}
+                        style={{
+                            width: zoom + '%',
+                            height: zoom + '%',
+                            marginInline: 'auto',
+                            position: 'relative',
+                            top: Math.max(0, (100 - zoom) / 2) + '%',
+                            padding: `calc(var(--gutter) * ${zoom / 100})`,
+                        }}
                         src={'data:image/' + mime + ';base64,' + encoded}
                         onError={() => warn(unavailable)}
                     />

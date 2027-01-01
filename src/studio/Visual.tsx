@@ -8,6 +8,7 @@ import {
 import { createPortal } from 'react-dom';
 
 import { PdfView } from '../components/editor/pdf-view';
+import { previewPercent } from '../components/editor/preview-pinch';
 import { DetailButton } from './Details';
 import type { Manuscript, Span } from './document';
 import { WarningCircle } from './Icons';
@@ -40,14 +41,7 @@ export function Visual({
     spot,
 }: Props) {
     const [percent, setPercent] = useState(() =>
-        Math.max(
-            100,
-            Math.min(
-                400,
-                Number(storage && readPosition(storage + ':zoom')) ||
-                    100,
-            ),
-        ),
+        previewPercent(Number(storage && readPosition(storage + ':zoom'))),
     );
     const [page, position] = useState({ current: 1, count: 0 });
     const [target, go] = useState<{ number: number }>(() => ({
@@ -73,7 +67,6 @@ export function Visual({
                                 go={(n) => go({ number: n })}
                                 percent={percent}
                                 setPercent={setPercent}
-                                max={400}
                             />
                         )}
                     </div>,
@@ -156,6 +149,7 @@ export function Visual({
                             source={preview.data}
                             docKey={preview.key}
                             zoom={percent / 100}
+                            onZoomPercent={setPercent}
                             edgeToEdge
                             jumpPage={target}
                             readingKey={storage ? storage + ':offset' : ''}

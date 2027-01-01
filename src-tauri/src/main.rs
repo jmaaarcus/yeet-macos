@@ -23,6 +23,7 @@ mod output;
 mod projects;
 mod session;
 mod synctex;
+mod tex;
 mod tree;
 mod versions;
 #[cfg(windows)]
@@ -380,6 +381,7 @@ async fn last_pdf(
     tab: PathBuf,
     root: String,
     known: Option<String>,
+    known_sync_id: Option<u64>,
 ) -> Result<Option<(Option<String>, Option<u64>, Option<String>)>> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<State>();
@@ -388,7 +390,7 @@ async fn last_pdf(
         if !lib.originals.contains_key(&root) || !root.to_lowercase().ends_with(".tex") {
             return Ok(None);
         }
-        let source = lib.directory.join(root);
+        let source = lib.directory.join(&root);
         let file = source.with_extension("pdf");
         if !file.is_file()
             || file.symlink_metadata().map_err(error)?.is_symlink()
@@ -400,22 +402,30 @@ async fn last_pdf(
             return Ok(None);
         }
         let stamp = output::stamp(&file);
-        if stamp.is_some() && stamp == known {
+        let unchanged = stamp.is_some() && stamp == known;
+        if unchanged && known_sync_id.is_none_or(|id| state.maps.get(id).is_some()) {
             return Ok(Some((None, None, stamp)));
         }
         if file.metadata().map_err(error)?.len() > 45_000_000 {
             return Ok(None);
         }
-        let data = fs::read(&file).map_err(error)?;
-        if !data.starts_with(b"%PDF-") {
-            return Ok(None);
-        }
-        let map = synctex::Map::read(&lib.directory, &source, &lib.originals);
-        Ok(Some((
-            Some(STANDARD.encode(data)),
-            state.maps.register(map),
-            stamp,
-        )))
+        let bytes = if unchanged {
+            None
+        } else {
+            let data = fs::read(&file).map_err(error)?;
+            if !data.starts_with(b"%PDF-") {
+                return Ok(None);
+            }
+            Some(STANDARD.encode(data))
+        };
+        let map = stamp
+            .as_ref()
+            .and_then(|revision| {
+                let cache = app.path().app_cache_dir().ok()?.join("synctex-v1");
+                synctex::Map::cached(&cache, &lib.directory, &root, revision, &lib.originals)
+            })
+            .or_else(|| synctex::Map::read(&lib.directory, &source, &lib.originals));
+        Ok(Some((bytes, state.maps.register(map), stamp)))
     })
     .await
     .map_err(error)?
@@ -474,9 +484,8 @@ fn vietnamese_warnings(log: &Path) -> Vec<String> {
 // kpathsea for packages and Unicode data. Permit the read-only MacTeX
 // distribution, never a path supplied by the project.
 #[cfg(target_os = "macos")]
-fn mactex_dist() -> Option<PathBuf> {
+fn mactex_dist(bin: &Path) -> Option<PathBuf> {
     use std::os::unix::fs::MetadataExt;
-    let bin = Path::new("/Library/TeX/texbin").canonicalize().ok()?;
     let dist = bin
         .parent()?
         .parent()?
@@ -501,7 +510,9 @@ fn build(
 ) -> Result<(Vec<u8>, Vec<String>, Option<synctex::Map>)> {
     #[cfg(unix)]
     use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
+    #[cfg(unix)]
+    use std::process::Command;
+    use std::process::Stdio;
     let mode = match engine {
         "xelatex" => "-pdfxe",
         "lualatex" => "-pdflua",
@@ -511,6 +522,7 @@ fn build(
     if !safe(root) || !root.to_lowercase().ends_with(".tex") || !files.contains_key(root) {
         return Err("Select a .tex file with a standard filename.".into());
     }
+    let bin = tex::for_engine(engine)?;
     let tmp = tempfile::tempdir().map_err(error)?;
     let dir = tmp.path();
     // No user latexmkrc or compilation in the original folder.
@@ -548,9 +560,9 @@ fn build(
     let log = dir.join(".build-log");
     let output = fs::File::create(&log).map_err(error)?;
     #[cfg(windows)]
-    let mut command = win::tex("latexmk", dir)?;
+    let mut command = win::tex("latexmk", dir, &bin)?;
     #[cfg(unix)]
-    let mut command = Command::new("latexmk");
+    let mut command = Command::new(bin.join("latexmk"));
     #[cfg(unix)]
     command
         .current_dir(main.parent().unwrap())
@@ -558,7 +570,14 @@ fn build(
         .env_clear()
         .env(
             "PATH",
-            "/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+            std::env::join_paths([
+                bin.as_path(),
+                Path::new("/opt/homebrew/bin"),
+                Path::new("/usr/local/bin"),
+                Path::new("/usr/bin"),
+                Path::new("/bin"),
+            ])
+            .map_err(error)?,
         );
     command
         .current_dir(main.parent().unwrap())
@@ -569,7 +588,7 @@ fn build(
         .env("shell_escape", "f");
     #[cfg(target_os = "macos")]
     if engine == "lualatex" {
-        if let Some(dist) = mactex_dist() {
+        if let Some(dist) = mactex_dist(&bin) {
             // latexmk overwrites the unqualified TEXMFOUTPUT with its aux dir.
             command.env("TEXMFOUTPUT_lualatex", dist);
         }
@@ -706,6 +725,14 @@ async fn compile(
             .as_ref()
             .and_then(|name| output::stamp(&library.directory.join(name)));
         drop(libraries);
+        if let (Some(data), Some(revision), Ok(cache)) = (&map, &stamp, app.path().app_cache_dir())
+        {
+            data.cache(
+                &cache.join("synctex-v1"),
+                &library.directory.join(&root),
+                revision,
+            );
+        }
         Ok((
             STANDARD.encode(bytes),
             warnings,
@@ -722,7 +749,19 @@ fn main() {
     tauri::Builder::default()
         .manage(State::default())
         .setup(|app| {
+            tex::setup(app.handle());
             use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+            #[cfg(target_os = "macos")]
+            if let Some(window) = app.get_webview_window("main") {
+                window.with_webview(|webview| {
+                    extern "C" {
+                        fn yeet_install_pinch(view: *mut std::ffi::c_void);
+                    }
+                    // SAFETY: Tauri lends a live WKWebView on the UI thread.
+                    // AppKit owns the recognizer for the lifetime of this view.
+                    unsafe { yeet_install_pinch(webview.inner()) };
+                })?;
+            }
             #[cfg(windows)]
             if let Some(path) = std::env::args_os()
                 .nth(1)
@@ -834,6 +873,9 @@ fn main() {
         .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
             mac_symbols::studio_symbols,
+            mac_symbols::editor_fonts,
+            tex::tex_distributions,
+            tex::open_tex_install,
             open_project,
             session::save_session,
             session::restore_session,

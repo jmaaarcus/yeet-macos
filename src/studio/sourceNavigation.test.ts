@@ -107,3 +107,46 @@ it('syncs a single editor click but leaves selection and modifier clicks alone',
     view.unmount();
     expect(dispose).toHaveBeenCalledTimes(2);
 });
+
+it('uses the new document map after a file switch and follows unsaved edits in both directions', async () => {
+    const files = { 'a.tex': 'First', 'b.tex': 'First\nx+y=z\nEnd' };
+    const edited = { ...files, 'b.tex': 'Intro\nFirst\nx+2y=z\nEnd' };
+    const a = makeProof('a.tex', files, btoa('%PDF-A'), 20);
+    const b = makeProof('b.tex', files, btoa('%PDF-B'), 21);
+    let down!: (e: unknown) => void, up!: (e: unknown) => void;
+    const editor = {
+        onMouseDown: (f: typeof down) => { down = f; return { dispose: vi.fn() }; },
+        onMouseUp: (f: typeof up) => { up = f; return { dispose: vi.fn() }; },
+        getSelection: () => ({ isEmpty: () => true }),
+    } as unknown as Editor.IStandaloneCodeEditor;
+    const jump = vi.fn(), message = vi.fn();
+    const view = renderHook((proof: typeof a) =>
+        useSourceNavigation(editor, proof.root, edited, proof, jump, message),
+        { initialProps: a });
+    view.result.current.mouseTargets.current = { CONTENT_TEXT: 6 } as typeof Editor.MouseTargetType;
+    const event = { leftButton: true, posx: 10, posy: 12, browserEvent: { button: 0 } };
+    const click = (lineNumber: number, column: number) => act(() => {
+        down({ event });
+        up({ event, target: { type: 6, position: { lineNumber, column } } });
+    });
+    click(1, 1);
+    expect(view.result.current.spot?.key).toBe(a.key);
+    view.rerender(b);
+    expect(view.result.current.spot).toBeNull();
+    click(3, 4);
+    expect(view.result.current.spot?.key).toBe(b.key);
+    const pdf = {
+        numPages: 2,
+        getPage: async () => { throw Error('formula without a text layer'); },
+    } as unknown as PDFDocumentProxy;
+    invoke.mockResolvedValueOnce([{ page: 2, x: 5, top: 20, left: 0, width: 50, height: 10 }]);
+    expect((await view.result.current.spot?.locate(pdf))?.page).toBe(2);
+    expect(invoke).toHaveBeenLastCalledWith('pdf_at', { id: 21, file: 'b.tex', line: 2, column: 3 });
+    invoke.mockResolvedValueOnce({ file: 'b.tex', line: 2 });
+    await act(async () => { await view.result.current.onPoint!(2, 5, 20, pdf); });
+    expect(jump).toHaveBeenCalledWith({ file: 'b.tex', from: 12, to: 12 });
+    click(1, 1);
+    expect(view.result.current.spot).toBeNull();
+    expect(message).toHaveBeenLastCalledWith(expect.stringContaining('Compile'));
+    view.unmount();
+});

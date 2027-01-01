@@ -37,7 +37,7 @@
     white-space: nowrap;
     font-size: var(--body);
 }
-.studio :is(.detail-link, .source-links a):hover:not(:disabled) { background: var(--hover); }
+.studio :is(.detail-link, .source-links a):hover:not(:disabled, :where(.mac-sheet *)) { background: var(--hover); }
 .studio .detail-link svg, .studio .source-links a svg { width: 15px; height: 15px; }
 .studio .form-rows .file-comparison { max-width: 100%; overflow: hidden; min-height: 38px; }
 .studio .form :is(button.mac-action, .claim-links > button:not(.result)),
@@ -66,7 +66,7 @@
     background: transparent;
     border: 0;
 }
-.studio .choice-list button.picker-value:is(:hover, [aria-expanded=true]) { background: var(--hover); }
+.studio .choice-list button.picker-value[aria-expanded=true] { background: var(--hover); }
 .studio .choice-list button.picker-value svg { width: 10px; height: 12px; flex: none; }
 .studio .picker-menu {
     z-index: 120;
@@ -84,10 +84,11 @@
     white-space: normal;
     overflow-wrap: anywhere;
 }
-.studio .picker-menu button[role]:is(:hover,:focus-visible):not(:disabled) {
+.studio .picker-menu button[role]:focus-visible:not(:disabled) {
     color: var(--fg);
     background: var(--hover);
 }
+.studio .mac-sheet .picker-menu button[role]:hover:not(:disabled) { color: var(--ink); }
 .studio .picker-menu .mac-search {
     position: sticky;
     z-index: 1;

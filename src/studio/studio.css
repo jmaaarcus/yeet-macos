@@ -50,9 +50,9 @@ a:not(:where(.monaco-editor *, .pdfview *, .extract *)) {
 button:active:not(:disabled, :where(.monaco-editor *)) {
     filter: brightness(0.90);
 }
-button:hover:not(:disabled, :where(.monaco-editor *, footer *, .review-panel .issue *, [aria-pressed="true"])),
-.action:hover:where(:not(footer *)),
-summary:where(:not(.review-panel *)):hover {
+button:hover:not(:disabled, :where(.monaco-editor *, .mac-sheet *, footer *, .review-panel .issue *, [aria-pressed="true"])),
+.action:hover:where(:not(footer *, .mac-sheet *)),
+summary:where(:not(.review-panel *, .mac-sheet *)):hover {
     background: var(--hover);
 }
 button:disabled {
@@ -69,7 +69,7 @@ button.primary:hover:not(:disabled) {
     color: #fffefa;
     padding: 8px 12px;
 }
-button.primary:hover:not(:disabled) {
+button.primary:hover:not(:disabled, :where(.mac-sheet *)) {
     filter: brightness(1.12);
 }
 a,
@@ -484,7 +484,7 @@ textarea.source {
     border-color: var(--line);
     padding: 8px 10px;
 }
-.form button:hover:not(:disabled, [aria-pressed="true"], :where(.review-panel .issue *)) {
+.form button:hover:not(:disabled, [aria-pressed="true"], :where(.review-panel .issue *, .mac-sheet *)) {
     background: var(--hover);
 }
 .form button.primary:hover {
@@ -854,6 +854,12 @@ footer svg {
 .pdfview > div {
     overscroll-behavior: contain;
     overflow-anchor: none;
+}
+.pdfview > [data-zoomed],
+.image-scroll[data-zoomed] {
+    cursor: grab;
+    user-select: none;
+    -webkit-user-select: none;
 }
 .pdfview div:has(> [data-page]) {
     overflow: hidden;

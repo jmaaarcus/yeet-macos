@@ -3,28 +3,36 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { editor as Monaco } from 'monaco-editor';
 
-import { ArrowDown, ArrowUp, CaretRight, More, X } from './Icons';
+import { ArrowDown, ArrowUp, CaretRight, InfinityIcon, X } from './Icons';
 
-type MonacoRange = import('monaco-editor').Range;
+import { findMatches, maxHits, replacements, type TextEdit } from './find';
+
 type Props = {
     editor: Monaco.IStandaloneCodeEditor | null;
-    plain?: {
-        select: (a: number, b: number) => void;
-        replace: (ranges: { a: number; b: number }[], s: string) => void;
-    };
-    text: string;
+    files: Record<string, string>;
+    file: string;
+    open: (file: string) => void;
+    apply: (patches: Map<string, TextEdit[]>) => void;
+    disabled?: boolean;
     start: { query: string; replace: boolean };
     close: () => void;
 };
-export function FindBar({ editor, text, start, close, plain }: Props) {
+
+function range(model: Monaco.ITextModel, hit: { start: number; end: number }) {
+    const a = model.getPositionAt(hit.start), b = model.getPositionAt(hit.end);
+    return { startLineNumber: a.lineNumber, startColumn: a.column, endLineNumber: b.lineNumber, endColumn: b.column };
+}
+
+export function FindBar({ editor, files, file, open, apply, start, close, disabled }: Props) {
     const [query, search] = useState(start.query);
     const [sub, setSub] = useState('');
     const [expanded, expand] = useState(start.replace);
     const [exact, toggle] = useState(false);
-    const [offset, move] = useState(0);
+    const [regex, setRegex] = useState(false);
+    const [project, setProject] = useState(false);
+    const [cursor, move] = useState({ file, offset: 0 });
     const input = useRef<HTMLInputElement>(null);
     const panel = useRef<HTMLDivElement>(null);
-    const options = useRef<HTMLDetailsElement>(null);
     // The editor can shrink independently of the window when a sidebar opens.
     // Store the position in the remaining space, so the bar stays reachable.
     const placement = useRef<{ x: number; y: number } | null>(null);
@@ -46,7 +54,6 @@ export function FindBar({ editor, text, start, close, plain }: Props) {
         el.style.left = 8 + Math.round(w * point.x) + 'px';
         el.style.top = 8 + Math.round(h * point.y) + 'px';
         el.style.right = 'auto';
-        el.dataset.flip = String(canvas.clientHeight - (8 + h * point.y) < 102);
     };
     useLayoutEffect(() => {
         const el = panel.current;
@@ -72,104 +79,75 @@ export function FindBar({ editor, text, start, close, plain }: Props) {
         if (el.offsetParent) observer.observe(el.offsetParent);
         return () => observer.disconnect();
     }, []);
-    useEffect(() => {
-        function dismissOptions(event: Event) {
-            const popup = options.current;
-            if (
-                popup?.open &&
-                event.target instanceof Node &&
-                !popup.contains(event.target)
-            )
-                popup.open = false;
-        }
-        document.addEventListener('pointerdown', dismissOptions, true);
-        document.addEventListener('focusin', dismissOptions, true);
-        return () => {
-            document.removeEventListener('pointerdown', dismissOptions, true);
-            document.removeEventListener('focusin', dismissOptions, true);
-        };
-    }, []);
-    const model = editor?.getModel();
-    const hits = useMemo(() => {
-        if (!query) return [];
-        if (model && !model.isDisposed() && model.getValue() === text)
-            return model
-                .findMatches(query, false, false, exact, null, false, 100001)
-                .map(({ range }) => ({
-                    a: model.getOffsetAt(range.getStartPosition()),
-                    b: model.getOffsetAt(range.getEndPosition()),
-                    range,
-                }));
-        if (!plain) return [];
-        const result: { a: number; b: number; range?: MonacoRange }[] = [];
-        const matcher = new RegExp(
-            query.replace(/[.*+?^$()|[\]\\]/g, '\\$&'),
-            exact ? 'gu' : 'giu',
-        );
-        for (const m of text.matchAll(matcher)) {
-            result.push({ a: m.index, b: m.index + m[0].length });
-            if (result.length > 100000) break;
-        }
-        return result;
-    }, [model, text, query, exact, plain]);
-    const index = hits.findIndex((h) => h.a >= offset);
-    const current = index < 0 ? 0 : index;
+    const text = files[file] ?? '';
+    // Switching the editor to another project hit keeps the same search results.
+    const scope = useMemo(() => project ? files : { [file]: text }, [project, files, file, text]);
+    const { hits, invalid } = useMemo(
+        () => findMatches(scope, query, exact, regex),
+        [scope, query, exact, regex],
+    );
+    const index = hits.findIndex(h => h.file === cursor.file && h.start >= cursor.offset);
+    let current = Math.max(0, index);
+    if (index < 0 && project && hits.length) {
+        const order = Object.keys(files);
+        const remaining = new Set(order.slice(order.indexOf(cursor.file) + 1));
+        current = Math.max(0, hits.findIndex(h => remaining.has(h.file)));
+    }
     const active = hits[current];
     useLayoutEffect(() => {
         if (start.query) {
             search(start.query);
-            move(0);
+            move({ file, offset: 0 });
         }
         if (start.replace) expand(true);
         input.current?.focus();
         input.current?.select();
     }, [start]);
     useEffect(() => {
-        if (!active) return;
-        if (plain) {
-            plain.select(active.a, active.b);
-            return;
+        if (!active || active.file === file || disabled) return;
+        open(active.file);
+    }, [active, file, open, disabled]);
+    useEffect(() => {
+        if (!editor || !active || active.file !== file) return;
+        let clear: (() => void) | undefined;
+        function highlight() {
+            clear?.();
+            const model = editor?.getModel();
+            if (!editor || !active || !model || model.isDisposed() || model.getValue() !== text) return;
+            const selected = range(model, active);
+            const local = hits.filter(h => h.file === file).slice(0, 2000);
+            const marks = editor.createDecorationsCollection([
+                ...local.map(h => ({ range: range(model, h), options: { className: 'match-other' } })),
+                { range: selected, options: { className: 'match-current' } },
+            ]);
+            editor.setSelection(selected);
+            editor.revealRangeInCenterIfOutsideViewport(selected);
+            clear = () => marks.clear();
         }
-        if (!editor || !active.range) return;
-        const marks = editor.createDecorationsCollection(
-            hits.slice(0, 2000).map(({ range }) => ({
-                range: range!,
-                options: { className: 'match-other' },
-            })),
-        );
-        const selected = editor.createDecorationsCollection([
-            { range: active.range, options: { className: 'match-current' } },
-        ]);
-        editor.setSelection(active.range);
-        editor.revealRangeInCenterIfOutsideViewport(active.range);
+        highlight();
+        const binding = editor.onDidChangeModel(highlight);
         return () => {
-            marks.clear();
-            selected.clear();
+            binding.dispose();
+            clear?.();
         };
-    }, [editor, active, hits, plain]);
+    }, [editor, active, hits, file, text]);
     function next(direction: number) {
         const hit = hits[(current + direction + hits.length) % hits.length];
-        if (hit) move(hit.a);
+        if (hit) move({ file: hit.file, offset: hit.start });
     }
     function replace(all = false) {
-        if (!active) return;
-        const targets = all ? hits : [active];
-        const after = all ? 0 : active.a + sub.length;
-        if (plain) {
-            plain.replace(targets, sub);
-            move(after);
-            return;
-        }
-        if (!model || !editor || model.getValue() !== text) return;
-        const edits = targets.map(({ range }) => ({
-            range: range!,
-            text: sub,
-        }));
-        editor.pushUndoStop();
-        editor.executeEdits('yeet.replace', edits);
-        editor.pushUndoStop();
-        move(after);
+        if (!active || disabled || (all && hits.length > maxHits)) return;
+        const edits = replacements(all ? hits : [active], sub);
+        apply(edits);
+        const offset = all ? 0 : active.start + edits.get(active.file)![0]!.value.length
+            + Number(active.start === active.end);
+        move({ file: active.file, offset });
     }
+    const modes = [
+        { label: 'Match case', icon: 'Aa', pressed: exact, set: toggle },
+        { label: 'Use regular expression', icon: '*.', pressed: regex, set: setRegex },
+        { label: 'Find and replace in project', icon: <InfinityIcon />, pressed: project, set: setProject },
+    ];
     const dismiss = () => {
         close();
         editor?.focus();
@@ -182,7 +160,7 @@ export function FindBar({ editor, text, start, close, plain }: Props) {
                 if (
                     event.button !== 0 ||
                     (event.target as Element).closest(
-                        'button,input,details,.search-field',
+                        'button,input,.search-field',
                     )
                 )
                     return;
@@ -220,24 +198,18 @@ export function FindBar({ editor, text, start, close, plain }: Props) {
                 drag.current = null;
             }}
             role="search"
-            aria-label="Find in file"
+            aria-label="Find and replace"
             onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return;
                 if (e.key === 'Escape') {
                     e.preventDefault();
                     e.stopPropagation();
-                    if (options.current?.open) {
-                        options.current.open = false;
-                        input.current?.focus();
-                        return;
-                    }
                     dismiss();
                 }
                 if (
                     e.key === 'Enter' &&
                     e.target instanceof HTMLInputElement &&
-                    e.target.type === 'text' &&
-                    !e.nativeEvent.isComposing
+                    e.target.type === 'text'
                 ) {
                     e.preventDefault();
                     e.stopPropagation();
@@ -250,10 +222,7 @@ export function FindBar({ editor, text, start, close, plain }: Props) {
                 <button
                     aria-expanded={expanded}
                     title={expanded ? 'Hide replace' : shortcut('Show replace (⌥⌘F)')}
-                    onClick={() => {
-                        if (options.current) options.current.open = false;
-                        expand(!expanded);
-                    }}
+                    onClick={() => expand(!expanded)}
                 >
                     <CaretRight />
                 </button>
@@ -264,11 +233,11 @@ export function FindBar({ editor, text, start, close, plain }: Props) {
                         autoComplete="off"
                         value={query}
                         spellCheck={false}
-                        placeholder="Find in file"
-                        aria-label="Find in file"
+                        placeholder="Find"
+                        aria-label="Find"
                         onChange={(e) => {
                             search(e.target.value);
-                            move(0);
+                            move({ file, offset: 0 });
                         }}
                     />
                     {query && (
@@ -276,52 +245,44 @@ export function FindBar({ editor, text, start, close, plain }: Props) {
                             role="status"
                             className={!hits.length ? 'danger' : ''}
                         >
-                            {hits.length
-                                ? current +
-                                  1 +
-                                  ' / ' +
-                                  (hits.length > 100000 ? '100k+' : hits.length)
+                            {invalid ? 'Invalid regex' : hits.length
+                                ? (current + 1) + ' / ' + (hits.length > maxHits ? '100k+' : hits.length)
                                 : 'No matches'}
                         </small>
                     )}
-                    <details
-                        className="find-options"
-                        ref={options}
-                        data-exact={exact}
-                    >
-                        <summary title="Find options" aria-label="Find options">
-                            <More />
-                        </summary>
-                        <label>
-                            <input
-                                type="checkbox"
-                                checked={exact}
-                                onChange={() => {
-                                    toggle(!exact);
-                                    move(0);
-                                }}
-                            />
-                            Match case
-                        </label>
-                    </details>
                 </div>
-                <button
-                    disabled={!active}
-                    title={shortcut('Previous (⇧Enter)')}
-                    onClick={() => next(-1)}
-                >
-                    <ArrowUp />
-                </button>
-                <button
-                    disabled={!active}
-                    title="Next (Enter)"
-                    onClick={() => next(1)}
-                >
-                    <ArrowDown />
-                </button>
-                <button title="Close search (Esc)" onClick={dismiss}>
-                    <X />
-                </button>
+                <div className="find-nav">
+                    {modes.map(({ label, icon, pressed, set }) => (
+                        <button
+                            key={label}
+                            title={label}
+                            aria-label={label}
+                            aria-pressed={pressed}
+                            onMouseDown={e => e.preventDefault()}
+                            onClick={() => {
+                                set(!pressed);
+                                move({ file, offset: 0 });
+                            }}
+                        >{icon}</button>
+                    ))}
+                    <button
+                        disabled={!active}
+                        title={shortcut('Previous (⇧Enter)')}
+                        onClick={() => next(-1)}
+                    >
+                        <ArrowUp />
+                    </button>
+                    <button
+                        disabled={!active}
+                        title="Next (Enter)"
+                        onClick={() => next(1)}
+                    >
+                        <ArrowDown />
+                    </button>
+                    <button title="Close search (Esc)" onClick={dismiss}>
+                        <X />
+                    </button>
+                </div>
             </div>
             {expanded && (
                 <div className="search-line replace-line">
@@ -336,16 +297,22 @@ export function FindBar({ editor, text, start, close, plain }: Props) {
                             onChange={(e) => setSub(e.target.value)}
                         />
                     </div>
-                    <button disabled={!active} onClick={() => replace()}>
-                        Replace
-                    </button>
-                    <button
-                        disabled={!active || hits.length > 100000}
-                        onClick={() => replace(true)}
-                    >
-                        Replace all
-                    </button>
+                    <div className="replace-actions">
+                        <button disabled={!active || disabled} onClick={() => replace()}>
+                            Replace
+                        </button>
+                        <button
+                            disabled={!active || disabled || hits.length > maxHits}
+                            title={hits.length > maxHits ? 'Narrow the search to 100,000 matches or fewer' : undefined}
+                            onClick={() => replace(true)}
+                        >
+                            Replace all
+                        </button>
+                    </div>
                 </div>
+            )}
+            {project && active && (
+                <div className="find-file" title={active.file}>{active.file}</div>
             )}
         </div>
     );

@@ -3,11 +3,12 @@
 use crate::{Files, State};
 use serde_json::{json, Value};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{hash_map::DefaultHasher, HashSet, VecDeque},
     fs,
+    hash::{Hash, Hasher},
     io::Read,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{Arc, Mutex},
 };
 use tauri::{AppHandle, Manager};
@@ -24,7 +25,7 @@ impl Maps {
         Some(id)
     }
 
-    fn get(&self, id: u64) -> Option<Arc<Map>> {
+    pub fn get(&self, id: u64) -> Option<Arc<Map>> {
         self.0
             .lock()
             .ok()?
@@ -57,7 +58,11 @@ impl Map {
         if !data.starts_with(&[31, 139]) {
             return None;
         }
-        Some(Self {
+        Some(Self::new(data, base, cwd, files))
+    }
+
+    fn new(data: Vec<u8>, base: PathBuf, cwd: PathBuf, files: &Files) -> Self {
+        Self {
             data,
             base,
             cwd,
@@ -66,24 +71,88 @@ impl Map {
                 .filter(|f| f.to_lowercase().ends_with(".tex"))
                 .cloned()
                 .collect(),
-        })
+        }
+    }
+
+    // The build directory is temporary. Preserve its path as a SyncTeX
+    // label, never as a directory to read. Keep the compressed map in the
+    // app cache, outside the user's project and tied to one PDF revision.
+    fn cache_path(cache: &Path, source: &Path) -> PathBuf {
+        let mut hash = DefaultHasher::new();
+        source.hash(&mut hash);
+        cache.join(format!("{:016x}.map", hash.finish()))
+    }
+
+    pub fn cache(&self, cache: &Path, source: &Path, stamp: &str) -> Option<()> {
+        fs::create_dir_all(cache).ok()?;
+        let mut buf = serde_json::to_vec(&json!([source, stamp, self.base])).ok()?;
+        buf.push(b'\n');
+        buf.extend_from_slice(&self.data);
+        crate::atomic(&Self::cache_path(cache, source), &buf, None).ok()?;
+        let mut entries = Vec::new();
+        for item in fs::read_dir(cache).ok()?.flatten() {
+            let path = item.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("map") {
+                continue;
+            }
+            let Ok(meta) = path.symlink_metadata() else {
+                continue;
+            };
+            if meta.is_file() {
+                entries.push((meta.modified().ok(), meta.len(), path));
+            }
+        }
+        entries.sort_unstable();
+        let mut total = 0;
+        for (_, len, path) in entries.into_iter().rev() {
+            total += len;
+            if total > 96_000_000 {
+                let _ = fs::remove_file(path);
+            }
+        }
+        Some(())
+    }
+
+    pub fn cached(
+        cache: &Path,
+        dir: &Path,
+        root: &str,
+        stamp: &str,
+        files: &Files,
+    ) -> Option<Self> {
+        let source = dir.join(root);
+        let path = Self::cache_path(cache, &source);
+        let meta = path.symlink_metadata().ok()?;
+        if !meta.is_file() || meta.len() > 16_032_768 {
+            return None;
+        }
+        let buf = fs::read(path).ok()?;
+        let split = buf.iter().take(32_768).position(|&b| b == b'\n')?;
+        let (file, revision, base): (PathBuf, String, PathBuf) =
+            serde_json::from_slice(&buf[..split]).ok()?;
+        let data = &buf[split + 1..];
+        if file != source || revision != stamp || !data.starts_with(&[31, 139]) {
+            return None;
+        }
+        let cwd = base.join(Path::new(root).parent()?);
+        Some(Self::new(data.to_vec(), base, cwd, files))
     }
 
     fn query(&self, args: &[&str]) -> Option<String> {
+        let bin = crate::tex::active().ok()?;
         let dir = tempfile::tempdir().ok()?;
         fs::write(dir.path().join("output.synctex.gz"), &self.data).ok()?;
         #[cfg(windows)]
-        let mut command = crate::win::tex("synctex", dir.path()).ok()?;
+        let mut command = crate::win::tex("synctex", dir.path(), &bin).ok()?;
         #[cfg(unix)]
         let mut command = {
             use std::os::unix::process::CommandExt;
-            let mut command = Command::new("/usr/bin/sandbox-exec");
+            let mut command = std::process::Command::new("/usr/bin/sandbox-exec");
             command.current_dir(dir.path()).env_clear()
-            .env("PATH", "/Library/TeX/texbin:/usr/bin:/bin")
+            .env("PATH", "/usr/bin:/bin")
             .env("HOME", dir.path())
-            .args(["-p", r#"(version 1)(allow default)(deny network*)(deny file-write*)(deny file-read-data (subpath "/Users") (subpath "/Volumes"))"#,
-                   "/Library/TeX/texbin/synctex"])
-            ;
+            .args(["-p", r#"(version 1)(allow default)(deny network*)(deny file-write*)(deny file-read-data (subpath "/Users") (subpath "/Volumes"))"#])
+            .arg(bin.join("synctex"));
             // Limit work even for a corrupt sidecar from an imported folder.
             unsafe {
                 command.pre_exec(|| {
@@ -255,6 +324,15 @@ mod tests {
             .unwrap();
             let map = map.expect("expected SyncTeX");
             assert!(!map.base.exists());
+            // Reopen a saved PDF after its in-memory map and build tree are gone.
+            let tmp = tempfile::tempdir().unwrap();
+            let root = "bài tập/main.tex";
+            let cache = tmp.path().join("cache");
+            map.cache(&cache, &tmp.path().join(root), "revision")
+                .unwrap();
+            drop(map);
+            assert!(Map::cached(&cache, tmp.path(), root, "replacement", &files).is_none());
+            let map = Map::cached(&cache, tmp.path(), root, "revision", &files).unwrap();
             assert!(map.boxes("../part.tex", 1, 1).is_none());
             for (line, page) in [(2, 1), (5, 2)] {
                 let boxes = map.boxes("bài tập/ch/part.tex", line, 2).unwrap();

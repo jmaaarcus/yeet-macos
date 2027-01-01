@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { makeProof, Proofs } from './proof';
 import { fromText, snapshotLine, sourcePosition } from './sourceNavigation';
+import { mapTexPosition } from './texPosition';
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
@@ -36,6 +37,46 @@ it('returns to the most recent compiled PDF instead of an outdated disk copy', a
     previews.remember(next);
     expect(await previews.open('book.tex', 'book.tex', files, null)).toBe(next);
     expect(invoke).not.toHaveBeenCalled();
+});
+
+it('reuses the right source after switching past the PDF cache and reloading SyncTeX', async () => {
+    const previews = new Proofs('/book');
+    const old = makeProof('book.tex', files, sample, 1, [], 'book-stamp');
+    previews.remember(old);
+    const live = { ...files, 'book.tex': '% unsaved\n' + files['book.tex'] };
+    invoke.mockResolvedValueOnce([null, 8, 'book-stamp']);
+    const restored = await previews.open('book.tex', 'book.tex', live, null);
+    expect(restored?.syncId).toBe(8);
+    expect(restored?.key).toBe(old.key);
+    for (let i = 1; i <= 7; i++) {
+        const file = 'part' + i + '.tex';
+        previews.remember(makeProof(file, { [file]: 'other' }, sample, 8 + i, [], 'v' + i));
+    }
+    invoke.mockResolvedValueOnce([sample, 16, 'book-stamp']);
+    const back = await previews.open('book.tex', 'book.tex', live, null);
+    expect(back?.syncId).toBe(16);
+    expect(back?.files).toBe(files);
+    invoke.mockResolvedValueOnce([sample, 17, 'replacement']);
+    const changed = await previews.open('book.tex', 'book.tex', live, back);
+    expect(changed?.syncId).toBe(17);
+    expect(changed?.files).toBe(live);
+});
+
+it('maps edited and split paragraphs, repeated TeX rows, and deletions in both directions', () => {
+    const file = 'part.tex';
+    const old = 'A\n\\begin{align}\na+b=c\n\\end{align}\nVị trí cần tìm.\n\\begin{align}\nx+y=z\n\\end{align}';
+    const live = '% new\n' + old.replace('Vị trí cần', 'Vị trí mới\ncần').replace('x+y=z', 'x+y=2z');
+    const expected = { line: 5, column: 'Vị trí cần tìm.'.indexOf('cần') + 1 };
+    expect(mapTexPosition(live, old, { line: 7, column: 1 })).toEqual(expected);
+    expect(mapTexPosition(old, live, expected)).toEqual({ line: 7, column: 1 });
+    expect(snapshotLine(old, live, 8)).toBe(6);
+    expect(snapshotLine(old, live, 9)).toBe(7);
+    expect(snapshotLine(old, live, 1)).toBeNull();
+    const result = sourcePosition({ files: { [file]: old } }, { files: { [file]: live } },
+        { file, line: 5 }, { text: 'Vị trí cần tìm.', offset: 8 });
+    expect(result?.from).toBe(live.indexOf('cần'));
+    expect(sourcePosition({ files: { [file]: old } }, { files: { [file]: old.replace('a+b=c\n', '') } },
+        { file, line: 3 }, null)).toBeNull();
 });
 
 it('tracks inserted lines in both directions and respects Vietnamese combining marks', () => {
@@ -90,7 +131,9 @@ it('checks the revision of a saved build and replaces a stale cached copy', asyn
     previews.remember(cached);
     invoke.mockResolvedValueOnce([null, null, 'rev1']);
     expect(await previews.open('book.tex','book.tex',files,null)).toBe(cached);
-    expect(invoke).toHaveBeenCalledWith('last_pdf', {tab:'/book', root:'book.tex', known:'rev1'});
+    expect(invoke).toHaveBeenCalledWith('last_pdf', {
+        tab:'/book', root:'book.tex', known:'rev1', knownSyncId: 1,
+    });
     const bytes = btoa('%PDF-revision-two');
     invoke.mockResolvedValueOnce([bytes, 2, 'rev2']);
     expect(await previews.open('book.tex','book.tex',files,null)).toMatchObject({ bytes, syncId: 2 });

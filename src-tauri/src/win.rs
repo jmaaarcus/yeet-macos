@@ -141,20 +141,18 @@ pub fn component(s: &str) -> bool {
 
 const HIDDEN: u32 = 0x08000000;
 
-pub fn tex(tool: &str, dir: &Path) -> Result<Command> {
+pub fn tex(tool: &str, dir: &Path, bin: &Path) -> Result<Command> {
     // Resolve before spawning, never search the project or its temporary copy.
     let mut paths: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
         .filter(|p| p.is_absolute() && p.is_dir())
         .collect();
-    let file = format!("{tool}.exe");
-    let Some(executable) = paths
-        .iter()
-        .map(|bin| bin.join(&file))
-        .find(|p| p.is_file())
-    else {
-        return Err(format!("Install TeX Live with {tool} and add its bin folder to PATH. Restart Yeet after installation."));
-    };
-    paths.insert(0, executable.parent().unwrap().to_owned());
+    let executable = bin.join(format!("{tool}.exe"));
+    if !executable.is_file() {
+        return Err(format!(
+            "The selected LaTeX distribution does not include {tool}."
+        ));
+    }
+    paths.insert(0, bin.to_owned());
     let mut cmd = Command::new(executable);
     cmd.creation_flags(HIDDEN).env_clear();
     for key in [
@@ -219,4 +217,43 @@ mod tests {
         }
         assert!(component("hình part 1.tex"));
     }
+}
+
+pub fn font_families() -> Vec<String> {
+    use windows::Win32::{Foundation::LPARAM, Graphics::Gdi::*};
+    unsafe extern "system" fn collect(
+        font: *const LOGFONTW,
+        _: *const TEXTMETRICW,
+        _: u32,
+        context: LPARAM,
+    ) -> i32 {
+        // SAFETY: GDI calls this synchronously with a LOGFONTW and our live vector.
+        let name = unsafe { &(*font).lfFaceName };
+        let len = name.iter().position(|&x| x == 0).unwrap_or(name.len());
+        let family = String::from_utf16_lossy(&name[..len]);
+        if !family.starts_with('@') && !family.is_empty() {
+            unsafe { &mut *(context.0 as *mut Vec<String>) }.push(family);
+        }
+        1
+    }
+    let filter = LOGFONTW {
+        lfCharSet: DEFAULT_CHARSET,
+        ..Default::default()
+    };
+    let mut result = Vec::new();
+    // SAFETY: The filter and callback context outlive enumeration. Release the screen DC once.
+    unsafe {
+        let dc = GetDC(None);
+        if !dc.0.is_null() {
+            EnumFontFamiliesExW(
+                dc,
+                &filter,
+                Some(collect),
+                LPARAM(&mut result as *mut _ as isize),
+                0,
+            );
+            ReleaseDC(None, dc);
+        }
+    }
+    result
 }

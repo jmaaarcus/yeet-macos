@@ -209,7 +209,6 @@ dialog.mac-sheet {
     background: var(--line);
     pointer-events: none;
 }
-.form-rows > button:not(.project):hover:not(:disabled) { background: var(--hover); }
 .form-row, button.form-row {
     display: flex;
     align-items: center;
@@ -263,10 +262,6 @@ button.form-row { border-radius: var(--radius); }
     width: 100%;
     padding-inline: 0;
     font: 500 var(--body)/1.35 var(--ui-font);
-}
-.settings-card button.settings-action:hover:not(:disabled) {
-    background: transparent;
-    color: var(--ink);
 }
 .settings-rows { padding-block: 4px; }
 .settings-rows > * { padding-block: 9px; min-height: 0; }
@@ -359,7 +354,6 @@ button.form-row { border-radius: var(--radius); }
     font: 400 var(--body)/1.3 var(--ui-font);
     justify-content: flex-start;
 }
-.picker-menu button:hover:not(:disabled), .picker-menu button:focus-visible { background: var(--hover); }
 .studio .picker-menu button[role][aria-checked=true]:not(.tool-icon) { font-weight: 600; }
 .studio .picker-menu button.upload-choice[role]:not(.tool-icon) { color: var(--ink); }
 .picker-menu svg, .picker-menu i { width: 12px; height: 12px; flex: none; color: var(--ink); }

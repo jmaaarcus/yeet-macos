@@ -50,6 +50,7 @@ export function MacSheet({
             className={'mac-sheet ' + className}
             data-size={size}
             onCancel={(event) => {
+                event.stopPropagation();
                 event.preventDefault();
                 dismiss();
             }}

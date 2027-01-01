@@ -3,6 +3,7 @@ import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { editText } from './find';
 import { FindBar } from './FindBar';
 import { MediaPreview } from './MediaPreview';
 import { PreviewName } from './PreviewControls';
@@ -14,12 +15,12 @@ vi.mock('../components/editor/pdf-view', () => ({
         readingKey,
         jumpPage,
     }: {
-        onPage: (page: { current: number; count: number }) => void;
+        onPage: (page: { current: number; count: number; fit: number }) => void;
         readingKey: string;
         jumpPage: { number: number };
     }) => (
         <button
-            onClick={() => onPage({ current: 1, count: 45 })}
+            onClick={() => onPage({ current: 1, count: 45, fit: 72 })}
             data-offset={readingKey}
             data-target={jumpPage.number}
         >
@@ -81,8 +82,19 @@ it('keeps standalone PDF controls in the footer and restores zoom only for that 
     fireEvent.click(screen.getByLabelText('Zoom in'));
     expect(screen.getByText('125%')).toBeTruthy();
     photo.unmount();
-    render(preview);
+    const back = render(preview);
     expect(dock.contains(screen.getByText('110%'))).toBe(true);
+    fireEvent.click(screen.getByText('Load pages'));
+    fireEvent.click(screen.getByTitle('Fit page'));
+    back.unmount();
+    render(preview);
+    expect(screen.getByText('72%')).toBeTruthy();
+    fireEvent.click(screen.getByTitle('Fit page'));
+    expect(screen.getByText('Load pages').getAttribute('data-target')).toBe('1');
+    expect(screen.getByText('72%')).toBeTruthy();
+    fireEvent.click(screen.getByTitle('Fit width'));
+    fireEvent.click(screen.getByLabelText('Zoom out'));
+    expect(screen.getByText('90%')).toBeTruthy();
 });
 it('uses the same footer navigation for the compilation result', () => {
     render(
@@ -103,29 +115,86 @@ it('uses the same footer navigation for the compilation result', () => {
     expect(dock.contains(screen.getByText('110%'))).toBe(true);
     expect(screen.queryByRole('button', { name: /Save PDF/ })).toBeNull();
 });
-it('dismisses Find options before closing the search panel without replacing content', () => {
-    const close = vi.fn(),
-        replace = vi.fn();
+it('exposes all three Find modes directly and handles invalid patterns safely', () => {
+    const close = vi.fn(), apply = vi.fn();
     render(
         <FindBar
             editor={null}
-            plain={{ select: vi.fn(), replace }}
-            text="one One"
-            start={{ query: 'one', replace: false }}
+            files={{ 'a.tex': 'one One' }}
+            file="a.tex"
+            open={vi.fn()}
+            apply={apply}
+            start={{ query: 'one', replace: true }}
             close={close}
         />,
     );
-    const options = screen.getByLabelText('Find options');
-    fireEvent.click(options);
-    expect(options.closest('details')?.open).toBe(true);
-    fireEvent.keyDown(options, { key: 'Escape' });
-    expect(options.closest('details')?.open).toBe(false);
-    expect(close).not.toHaveBeenCalled();
-    const input = screen.getByRole('textbox');
+    const input = screen.getByRole('textbox', { name: 'Find' });
     expect(document.activeElement).toBe(input);
+    const field = input.closest('.search-field')!;
+    expect(field.querySelector('button')).toBeNull();
+    const controls = field.nextElementSibling!;
+    expect([...controls.querySelectorAll('button[aria-pressed]')].map(b => b.getAttribute('aria-label')))
+        .toEqual(['Match case', 'Use regular expression', 'Find and replace in project']);
+    expect(controls.lastElementChild).toBe(screen.getByTitle('Close search (Esc)'));
+    expect(screen.queryByLabelText('Find options')).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('1 / 2');
+    fireEvent.click(screen.getByLabelText('Match case'));
+    expect(screen.getByRole('status').textContent).toBe('1 / 1');
+    fireEvent.click(screen.getByLabelText('Use regular expression'));
+    fireEvent.change(input, { target: { value: '[' } });
+    expect(screen.getByRole('status').textContent).toBe('Invalid regex');
+    fireEvent.click(screen.getByText('Replace all'));
+    expect(apply).not.toHaveBeenCalled();
     fireEvent.keyDown(input, { key: 'Escape' });
     expect(close).toHaveBeenCalledOnce();
-    expect(replace).not.toHaveBeenCalled();
+});
+it('navigates a project, wraps, then replaces in the current file or all drafts', () => {
+    const start = { query: 'one', replace: true };
+    const original = { 'a.tex': 'one', 'b.tex': 'One one', 'refs.bib': 'none' };
+    let draft: Record<string, string> = original;
+    function Project() {
+        const [file, open] = React.useState('a.tex');
+        const [files, setFiles] = React.useState(draft);
+        return (
+            <FindBar
+                editor={null}
+                files={files}
+                file={file}
+                open={open}
+                apply={patches => {
+                    draft = { ...files };
+                    for (const [name, edits] of patches) draft[name] = editText(files[name]!, edits);
+                    setFiles(draft);
+                }}
+                start={start}
+                close={vi.fn()}
+            />
+        );
+    }
+    render(<Project />);
+    const project = screen.getByLabelText('Find and replace in project');
+    const sub = screen.getByLabelText('Replace with');
+    fireEvent.click(project);
+    expect(screen.getByRole('status').textContent).toBe('1 / 4');
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Find' }), { key: 'Enter', shiftKey: true });
+    expect(screen.getByText('refs.bib')).toBeTruthy();
+    fireEvent.click(screen.getByTitle('Next (Enter)'));
+    expect(screen.getByText('a.tex')).toBeTruthy();
+    fireEvent.change(sub, { target: { value: 'two' } });
+    fireEvent.click(screen.getByText('Replace'));
+    expect(draft).toEqual({ ...original, 'a.tex': 'two' });
+    expect(screen.getByText('b.tex')).toBeTruthy();
+    fireEvent.click(project);
+    fireEvent.click(screen.getByText('Replace all'));
+    expect(draft).toEqual({ 'a.tex': 'two', 'b.tex': 'two two', 'refs.bib': 'none' });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find' }), { target: { value: '(t)wo' } });
+    fireEvent.click(screen.getByLabelText('Use regular expression'));
+    fireEvent.change(sub, { target: { value: '\\textbf{$1}' } });
+    fireEvent.click(project);
+    fireEvent.click(screen.getByText('Replace all'));
+    expect(draft).toEqual({
+        'a.tex': '\\textbf{t}', 'b.tex': '\\textbf{t} \\textbf{t}', 'refs.bib': 'none',
+    });
 });
 it('bounds Find when the editor shrinks and remembers the dragged position on reopen', () => {
     let redraw = () => {};
@@ -148,7 +217,10 @@ it('bounds Find when the editor shrinks and remembers the dragged position on re
     const find = (
         <FindBar
             editor={null}
-            text=""
+            files={{ 'a.tex': '' }}
+            file="a.tex"
+            open={vi.fn()}
+            apply={vi.fn()}
             close={vi.fn()}
             start={{ query: '', replace: false }}
         />
@@ -158,7 +230,7 @@ it('bounds Find when the editor shrinks and remembers the dragged position on re
         const panel = screen.getByRole('search');
         Object.defineProperties(panel, {
             offsetParent: { value: canvas },
-            offsetWidth: { get: () => Math.min(438, width - 16) },
+            offsetWidth: { get: () => Math.min(478, width - 16) },
             offsetHeight: { value: 50 },
             setPointerCapture: { value: vi.fn() },
             hasPointerCapture: { value: () => true },
@@ -167,7 +239,7 @@ it('bounds Find when the editor shrinks and remembers the dragged position on re
         return { tree, panel };
     };
     const { tree, panel } = mount();
-    expect(panel.style.left).toBe('454px');
+    expect(panel.style.left).toBe('414px');
     fireEvent.pointerDown(panel, {
         pointerId: 1,
         button: 0,
@@ -178,7 +250,6 @@ it('bounds Find when the editor shrinks and remembers the dragged position on re
     fireEvent.lostPointerCapture(panel, { pointerId: 1 });
     expect(panel.style.left).toBe('231px');
     expect(panel.style.top).toBe('542px');
-    expect(panel.dataset.flip).toBe('true');
     width = 300;
     redraw();
     expect(panel.style.left).toBe('8px');

@@ -1,4 +1,5 @@
-import { Minus, Plus, X } from './Icons';
+import { maxPreviewPercent, minPreviewPercent } from '../components/editor/preview-pinch';
+import { FitPage, Minus, Plus, X } from './Icons';
 import { IconButton } from './MacControls';
 
 export function PreviewName({ file, close }: { file: string; close: (() => void) | null }) {
@@ -15,11 +16,10 @@ export function PreviewName({ file, close }: { file: string; close: (() => void)
 }
 
 type Props = {
-    page: { current: number; count: number } | null;
+    page: { current: number; count: number; fit?: number } | null;
     go: (page: number) => void;
     percent: number;
     setPercent: (value: number) => void;
-    max?: number;
 };
 
 /** Keep navigation in the same footer slot for compiled and opened documents. */
@@ -28,7 +28,6 @@ export function PreviewControls({
     go,
     percent,
     setPercent,
-    max = 300,
 }: Props) {
     const step = page ? 10 : 25;
     return (
@@ -75,10 +74,23 @@ export function PreviewControls({
                 )}
             </div>
             <i />
+            {page && (
+                <IconButton
+                    label="Fit page"
+                    disabled={!page.count || !page.fit}
+                    onClick={() => {
+                        if (!page.fit) return;
+                        setPercent(page.fit);
+                        go(page.current);
+                    }}
+                >
+                    <FitPage />
+                </IconButton>
+            )}
             <IconButton
                 label="Zoom out"
-                disabled={percent <= 100}
-                onClick={() => setPercent(Math.max(100, percent - step))}
+                disabled={percent <= minPreviewPercent}
+                onClick={() => setPercent(Math.max(minPreviewPercent, percent - step))}
             >
                 <Minus />
             </IconButton>
@@ -91,8 +103,8 @@ export function PreviewControls({
             </button>
             <IconButton
                 label="Zoom in"
-                disabled={percent >= max}
-                onClick={() => setPercent(Math.min(max, percent + step))}
+                disabled={percent >= maxPreviewPercent}
+                onClick={() => setPercent(Math.min(maxPreviewPercent, percent + step))}
             >
                 <Plus />
             </IconButton>

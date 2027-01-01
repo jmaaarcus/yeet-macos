@@ -15,6 +15,8 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { PdfPageCache, type PageImage } from './pdf-cache';
 import { pageKey } from './pdf-page-key';
 import { pageAt, readingAt, readOffset, restoreReading, type Reading } from './pdf-reading';
+import { usePreviewPan } from './preview-pan';
+import { fitPagePercent, usePreviewPinch } from './preview-pinch';
 import { queueOffset, readPosition } from '../../app/positions';
 
 const GAP = 6; // spacing in the standalone and attachment viewers
@@ -111,6 +113,7 @@ export function PdfView({
     source,
     docKey,
     zoom,
+    onZoomPercent,
     edgeToEdge = false,
     onPoint,
     pageNumber,
@@ -126,11 +129,12 @@ export function PdfView({
     docKey: string;
     /** factor of the fit width (1 = fit) */
     zoom: number;
+    onZoomPercent?: (percent: number) => void;
     /** Fill the pane with each page, including documents with mixed page sizes. */
     edgeToEdge?: boolean;
     /** a click on a page: 1-based page, PDF points from its top-left */
     pageNumber?: number;
-    onPage?: (page: { current: number; count: number }) => void;
+    onPage?: (page: { current: number; count: number; fit: number }) => void;
     jumpPage?: { number: number };
     readingKey?: string;
     spot?: PdfSpot | null | undefined;
@@ -145,6 +149,7 @@ export function PdfView({
     const docRef = useRef<Doc | null>(null);
     const retired = useRef<PDFDocumentProxy | null>(null);
     const [width, setWidth] = useState(0);
+    const [height, setHeight] = useState(0);
     const [error, setError] = useState<string | null>(null);
     const [mark, setMark] = useState<{
         page: number;
@@ -153,13 +158,14 @@ export function PdfView({
         n: number;
     } | null>(null);
 
-    const factor = edgeToEdge ? Math.max(1, zoom) : zoom;
+    const factor = zoom;
     useLayoutEffect(() => {
         const el = scrollRef.current;
         if (!el) return;
         const measure = () => {
             const next = el.clientWidth;
             if (next) setWidth(next);
+            if (el.clientHeight) setHeight(el.clientHeight);
         };
         measure();
         const ro = new ResizeObserver(measure);
@@ -336,22 +342,25 @@ export function PdfView({
         }
     }, [doc, pageNumber]);
 
-    const readyForJump = !!doc;
-    useLayoutEffect(() => {
-        if (readyForJump && jumpPage)
-            hosts.current[jumpPage.number - 1]?.scrollIntoView({
-                block: 'start',
-                inline: 'nearest',
-            });
-    }, [jumpPage, readyForJump]);
+    const lastJump = useRef<typeof jumpPage>(undefined);
     const reading = useRef<Reading | null>(null);
     const pageWidth = width * factor;
+    const applyPinch = usePreviewPinch(
+        scrollRef, Math.round(factor * 100), doc && edgeToEdge ? onZoomPercent : undefined, hosts,
+    );
     useLayoutEffect(() => {
         const el = scrollRef.current;
         if (!el || !edgeToEdge || !pageWidth || !doc) return;
         const saved = reading.current ?? (readingKey ? readOffset(readPosition(readingKey)) : null);
-        if (saved !== null) restoreReading(el, hosts.current, saved, pageWidth);
-        else el.scrollLeft = Math.max(0, (el.scrollWidth - el.clientWidth) / 2);
+        const jump = jumpPage && jumpPage !== lastJump.current && (lastJump.current || !saved);
+        lastJump.current = jumpPage;
+        if (!applyPinch()) {
+            if (jump && jumpPage) {
+                hosts.current[jumpPage.number - 1]?.scrollIntoView({ block: 'start', inline: 'nearest' });
+                if (!saved) el.scrollLeft = Math.max(0, (el.scrollWidth - el.clientWidth) / 2);
+            } else if (saved !== null) restoreReading(el, hosts.current, saved, pageWidth);
+            else el.scrollLeft = Math.max(0, (el.scrollWidth - el.clientWidth) / 2);
+        }
         function remember() {
             if (!el || el.clientWidth !== width) return;
             const next = readingAt(el, hosts.current, reading.current?.horizontal);
@@ -363,7 +372,7 @@ export function PdfView({
         remember();
         el.addEventListener('scroll', remember, { passive: true });
         return () => el.removeEventListener('scroll', remember);
-    }, [edgeToEdge, pageWidth, width, doc, readingKey]);
+    }, [edgeToEdge, pageWidth, width, doc, readingKey, applyPinch, jumpPage]);
 
     useLayoutEffect(() => {
         const el = scrollRef.current;
@@ -372,13 +381,17 @@ export function PdfView({
         const update = () => {
             const at = el.getBoundingClientRect().top + Math.min(160, el.clientHeight / 3);
             const lo = pageAt(hosts.current, at);
-            if (lo !== last) onPage({ current: lo + 1, count: doc.sizes.length });
+            if (lo !== last) onPage({
+                current: lo + 1,
+                count: doc.sizes.length,
+                fit: fitPagePercent(width, height, doc.sizes[lo]!),
+            });
             last = lo;
         };
         update();
         el.addEventListener('scroll', update, { passive: true });
         return () => el.removeEventListener('scroll', update);
-    }, [doc, onPage, pageWidth]);
+    }, [doc, onPage, pageWidth, width, height]);
 
     // which pages are near the viewport
     useEffect(() => {
@@ -456,24 +469,10 @@ export function PdfView({
     }, [doc, spot]);
 
     // click → page point (a drag or a text selection is not a click)
-    const down = useRef<{
-        x: number;
-        y: number;
-        left: number;
-        top: number;
-        dragged: boolean;
-    } | null>(null);
+    const zoomed = edgeToEdge && factor > 1;
+    const pan = usePreviewPan(scrollRef, !edgeToEdge ? null : zoomed ? 'zoomed' : 'fit');
     const onClick = (e: React.MouseEvent) => {
-        const start = down.current;
-        if (
-            start?.dragged ||
-            !onPoint ||
-            !doc ||
-            doc.key !== docKey ||
-            e.button !== 0 ||
-            (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4)
-        )
-            return;
+        if (!onPoint || !doc || doc.key !== docKey || e.button !== 0) return;
         const host = (e.target as HTMLElement).closest<HTMLElement>('[data-page]');
         if (!host) return;
         const page = Number(host.dataset.page);
@@ -495,41 +494,14 @@ export function PdfView({
         <div
             ref={scrollRef}
             className="h-full w-full overflow-auto bg-muted/40"
-            onPointerDown={(e) => {
-                down.current = {
-                    x: e.clientX,
-                    y: e.clientY,
-                    left: e.currentTarget.scrollLeft,
-                    top: e.currentTarget.scrollTop,
-                    dragged: false,
-                };
-            }}
-            onPointerMove={(e) => {
-                const start = down.current;
-                if (!edgeToEdge || !start || e.buttons !== 1 || e.pointerType === 'touch') return;
-                const dx = e.clientX - start.x,
-                    dy = e.clientY - start.y;
-                if (!start.dragged && Math.hypot(dx, dy) <= 4) return;
-                start.dragged = true;
-                const el = e.currentTarget;
-                if (!el.hasPointerCapture(e.pointerId)) el.setPointerCapture(e.pointerId);
-                el.style.cursor = 'grabbing';
-                el.scrollLeft = start.left - dx;
-                el.scrollTop = start.top - dy;
-            }}
-            onPointerUp={(e) => {
-                e.currentTarget.style.cursor = '';
-            }}
-            onPointerCancel={(e) => {
-                down.current = null;
-                e.currentTarget.style.cursor = '';
-            }}
+            data-zoomed={zoomed || undefined}
+            {...pan}
             onClick={onClick}
         >
             {error && <p className="p-3 text-xs text-destructive">PDF preview failed: {error}</p>}
             <div
                 className="flex flex-col items-center"
-                style={edgeToEdge ? { width: factor * 100 + '%' } : { gap: GAP }}
+                style={edgeToEdge ? { width: factor * 100 + '%', marginInline: 'auto' } : { gap: GAP }}
             >
                 {doc?.sizes.map((s, i) => (
                     <div
@@ -545,7 +517,7 @@ export function PdfView({
                                       width: s.w * scaleFor(doc, i),
                                       height: s.h * scaleFor(doc, i),
                                   }),
-                            cursor: onPoint ? 'pointer' : undefined,
+                            cursor: onPoint && !zoomed ? 'pointer' : undefined,
                         }}
                         title={onPoint ? 'Click to jump to the source' : undefined}
                     >

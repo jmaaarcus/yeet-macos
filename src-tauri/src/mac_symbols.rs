@@ -35,3 +35,34 @@ pub fn studio_symbols(names: Vec<String>) -> Option<Value> {
         None
     }
 }
+
+#[tauri::command]
+pub fn editor_fonts() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::{c_char, CStr};
+        extern "C" {
+            fn yeet_font_families() -> *mut c_char;
+            fn yeet_free_symbols(value: *mut c_char);
+        }
+        // SAFETY: AppKit returns an owned NUL-terminated JSON buffer on the UI thread.
+        unsafe {
+            let data = yeet_font_families();
+            if data.is_null() {
+                return vec![];
+            }
+            let families =
+                serde_json::from_slice(CStr::from_ptr(data).to_bytes()).unwrap_or_default();
+            yeet_free_symbols(data);
+            families
+        }
+    }
+    #[cfg(windows)]
+    {
+        crate::win::font_families()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        vec![]
+    }
+}

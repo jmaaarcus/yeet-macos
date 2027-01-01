@@ -56,6 +56,16 @@ char *yeet_symbols(const char *requested) {
 }
 void yeet_free_symbols(char *value) { free(value); }
 
+char *yeet_font_families(void) {
+    @autoreleasepool {
+        NSArray *families = NSFontManager.sharedFontManager.availableFontFamilies;
+        NSData *json = [NSJSONSerialization dataWithJSONObject:families options:0 error:nil];
+        if (!json) return NULL;
+        NSString *result = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+        return strdup(result.UTF8String);
+    }
+}
+
 // Never fall back to permanent deletion when a volume has no Trash.
 bool yeet_trash(const char *path) {
     @autoreleasepool {

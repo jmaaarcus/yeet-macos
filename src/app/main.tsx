@@ -17,6 +17,7 @@ import {
 } from '../studio/compilation';
 import { preloadMonaco } from '../lib/monaco-init';
 import { FindBar } from '../studio/FindBar';
+import { editText, type TextEdit } from '../studio/find';
 import { CheckCircle, FileText, FloppyDisk, Settings } from '../studio/Icons';
 import { LatexBar, views, type Layout } from '../studio/LatexBar';
 import { FormActions, FormRow, MacSheet, SettingsCard } from '../studio/MacSheet';
@@ -35,6 +36,7 @@ import { IconButton } from '../studio/MacControls';
 import { ProjectStrip } from './ProjectStrip';
 import { newTab, recoverTabs, restoreTabs, type Session, type Tab } from './tabs';
 import { Home } from './Home';
+import { EditorSettings, fontFamily, readFont, type EditorFont } from './EditorSettings';
 import { install, updates } from './updates';
 
 import '../studio/studio.css';
@@ -44,6 +46,7 @@ import '../studio/controls.css';
 import { version as appVersion } from '../../package.json';
 import { Splitter } from '../components/layout/splitter';
 import { latexOptions } from '../lib/monaco/latexOptions';
+import { bindEditorPinch } from '../lib/monaco/editorPinch';
 import { installLatexAutocomplete } from '../lib/monaco/latexAutocomplete';
 import { countWords } from '../studio/document';
 import { Picker } from '../studio/Picker';
@@ -99,6 +102,7 @@ export function Yeet() {
     const exitSelection = useRef<string | null>(null);
     const discarded = useRef(new Set<string>());
     const [settings, configure] = useState(false);
+    const [font, setFont] = useState(readFont);
     const [progress, updateStatus] = useState('');
     const [ready, downloaded] = useState(false);
     const [issue, fail] = useState('');
@@ -426,6 +430,7 @@ export function Yeet() {
                     tab={tab}
                     visible={tab.id === selected}
                     dark={dark}
+                    font={font}
                     opened={opened}
                     busy={busy}
                     working={working}
@@ -485,6 +490,7 @@ export function Yeet() {
                                 disabled={false}
                             />
                         </SettingsCard>
+                        <EditorSettings font={font} change={setFont} />
                         <SettingsCard title="Software Update">
                             <FormRow label="Version">
                                 <span>{appVersion}</span>
@@ -523,6 +529,7 @@ export function Yeet() {
 }
 
 type WorkspaceProps = {
+    font: EditorFont;
     tab: Tab;
     visible: boolean;
     dark: boolean;
@@ -543,6 +550,7 @@ type WorkspaceProps = {
 };
 function Workspace({
     tab,
+    font,
     visible,
     dark,
     busy,
@@ -603,7 +611,7 @@ function Workspace({
     const preview = layout !== 'Editor';
     const [dirtyFiles, mark] = useState(() => new Set(tab.dirty ? Object.keys(tab.project.files) : []));
     const dirty = dirtyFiles.size > 0;
-    const updatingLinks = useRef(false);
+    const updatingModels = useRef(false);
     const monaco = useRef<typeof import('monaco-editor').editor | null>(null);
     useLayoutEffect(() => {
         if (dirty !== tab.dirty || building !== tab.building) status(dirty, building);
@@ -618,6 +626,11 @@ function Workspace({
         [projectSession],
     );
     const [editor, setEditor] = useState<Editor.IStandaloneCodeEditor | null>(null);
+    const [fontSize, setFontSize] = useState(font.size);
+    useLayoutEffect(() => setFontSize(font.size), [font.size]);
+    useLayoutEffect(() => {
+        return editor && visible ? bindEditorPinch(editor, setFontSize) : undefined;
+    }, [editor, visible]);
     const [history, historyState] = useState({ undo: false, redo: false });
     const [currentRoot, rememberRoot] = useState(initial.root);
     const [compiler, setCompiler] = useState<CompilerChoice>(() => projectCompiler(doc.path));
@@ -712,12 +725,12 @@ function Workspace({
         editor,
         active,
         doc.files,
-        !visible || media || !preview || failure ? null : proof,
+        !visible || media || !preview ? null : proof,
         ({ file, from }) => choose(file, from, true),
         message,
     );
 
-    function choose(name: string, pos?: number, fromPdf = false) {
+    function choose(name: string, pos?: number, fromPdf = false, fromFind = false) {
         const request = ++previewRequest.current;
         if (doc.media?.includes(name)) {
             previewTarget.current = { root: '', media: name };
@@ -743,13 +756,13 @@ function Workspace({
             showMatchingPDF(doc, name, nextRoot, request, proof);
         }
         select(name);
-        search(null);
+        if (!fromFind) search(null);
         if (layout === 'Visual') setLayout('Split');
         selection.current = pos === undefined ? null : { file: name, pos };
         requestAnimationFrame(() => {
             if (request === previewRequest.current) {
                 revealSource();
-                if (!document.activeElement?.closest('.filetree, dialog')) editor?.focus();
+                if (!fromFind && !document.activeElement?.closest('.filetree, dialog')) editor?.focus();
             }
         });
     }
@@ -1004,7 +1017,6 @@ function Workspace({
     function applyPaths(next: Project, path: (key: string) => string, reset: boolean, refreshed: string[] = []) {
         const name = path(active) || chooseRoot(next);
         const parent = compileRoot(next.files, name, path(root) || chooseRoot(next), next.folder ?? '');
-        const request = ++previewRequest.current;
         if (reset) {
             positions.current?.moving(next, path(active));
             movePositions(current.current, next, path);
@@ -1046,6 +1058,7 @@ function Workspace({
             previewTarget.current = { root: parent, media: mediaName };
             view({ ...media, name: mediaName });
             if (media.data !== null && refreshed.includes(mediaName)) {
+                const request = ++previewRequest.current;
                 void invoke<string>('read_media', { tab: next.tab, path: mediaName })
                     .then((data) => {
                         if (request === previewRequest.current) view({ name: mediaName, data });
@@ -1054,24 +1067,21 @@ function Workspace({
                     });
             }
         } else if (media || invalid || outputChanged || name !== active || root !== parent) {
-            showMatchingPDF(next, name, parent, request, invalid ? null : proof);
+            // An unrelated tree refresh must not cancel a pending TeX → PDF switch.
+            showMatchingPDF(next, name, parent, ++previewRequest.current, invalid ? null : proof);
         }
     }
-    async function repair(next: Project, saved: Files, path: (name: string) => string) {
-        const before = current.current;
+    // Apply a single undo step to each existing model, including files in
+    // the background. Commit all file contents together to the draft below.
+    function patchModels(files: Files, patches: Map<string, TextEdit[]>, path?: (file: string) => string) {
+        updatingModels.current = true;
         try {
-            const { failed, patches } = await repairReferences(
-                before, baseline.current, next, saved, path,
-                (changes) => invoke<string[]>('save_references', { tab: next.tab, changes }),
-            );
-            // Only apply the path spans to preserve selections and undo history.
             const prefix = '/yeet/' + projectSession + '/';
-            updatingLinks.current = true;
             for (const model of monaco.current?.getModels() ?? []) {
                 if (!model.uri.path.startsWith(prefix)) continue;
                 const file = model.uri.path.slice(prefix.length);
                 const edits = patches.get(file);
-                if (!edits || path(file) !== file || model.getValue() !== before.files[file]) continue;
+                if (!edits || (path && path(file) !== file) || model.getValue() !== files[file]) continue;
                 model.pushStackElement();
                 model.pushEditOperations(null, edits.map(({start, end, value}) => {
                     const from = model.getPositionAt(start), to = model.getPositionAt(end);
@@ -1085,13 +1095,30 @@ function Workspace({
                 }), () => null);
                 model.pushStackElement();
             }
+        } finally {
+            updatingModels.current = false;
+        }
+    }
+    function replaceMatches(patches: Map<string, TextEdit[]>) {
+        if (busy || version || current.current.files !== doc.files) return;
+        const files = { ...doc.files };
+        for (const [name, edits] of patches) files[name] = editText(files[name]!, edits);
+        patchModels(doc.files, patches);
+        updateDraft({ ...current.current, files });
+    }
+    async function repair(next: Project, saved: Files, path: (name: string) => string) {
+        const before = current.current;
+        try {
+            const { failed, patches } = await repairReferences(
+                before, baseline.current, next, saved, path,
+                (changes) => invoke<string[]>('save_references', { tab: next.tab, changes }),
+            );
+            patchModels(before.files, patches, path);
             return failed.length ? 'Check unsaved references in ' + failed.join(', ') : '';
         } catch (e) {
             // The move is already committed. Always apply the new file tree,
             // even if a reference could not be parsed or a model was closed.
             return 'Check the LaTeX paths after moving files. ' + String(e);
-        } finally {
-            updatingLinks.current = false;
         }
     }
     async function refreshTree() {
@@ -1275,7 +1302,8 @@ function Workspace({
                     enter: compile,
                     f: () => findText(e.altKey),
                 };
-                const fn = act[e.key.toLowerCase()];
+                // Option-F can produce "ƒ" in the Mac web view.
+                const fn = act[e.altKey && e.code === 'KeyF' ? 'f' : e.key.toLowerCase()];
                 if (fn) {
                     e.preventDefault();
                     e.stopPropagation();
@@ -1364,7 +1392,11 @@ function Workspace({
                             {find && (
                                 <FindBar
                                     editor={editor}
-                                    text={text}
+                                    files={doc.files}
+                                    file={active}
+                                    open={name => choose(name, undefined, false, true)}
+                                    apply={replaceMatches}
+                                    disabled={busy || !!version}
                                     start={find}
                                     close={() => search(null)}
                                 />
@@ -1387,11 +1419,13 @@ function Workspace({
                                         ed.focus();
                                     }}
                                     onChange={(value) => {
-                                        if (!updatingLinks.current && value !== undefined && value !== text)
+                                        if (!updatingModels.current && value !== undefined && value !== text)
                                             change(value);
                                     }}
                                     options={{
                                         ...latexOptions,
+                                        fontFamily: fontFamily(font.name),
+                                        fontSize,
                                         readOnly: busy,
                                         ariaLabel: 'LaTeX editor',
                                     }}
