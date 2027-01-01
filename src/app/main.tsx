@@ -11,6 +11,7 @@ import { compileRoot, detectMain } from '../../local/tex-root.mjs';
 import {
     compilationPlan,
     prepareCompilation,
+    projectRoots,
     projectCompiler,
     rememberCompiler,
     type CompilerChoice,
@@ -77,7 +78,7 @@ const chooseRoot = (p: Project) =>
         : Object.keys(p.files)[0] ?? '';
 // Job IDs are ordered across all workspaces, including overlapping folders.
 let lastJob = Date.now();
-type Run = { id: number; root: string; files: Files; superseded: boolean };
+type Run = { id: number; root: string; files: Files; superseded: boolean; started: boolean };
 type SaveResult = boolean | Project;
 type FileActions = { save: (as: boolean) => Promise<SaveResult>; pdf: Proof | null };
 const appearances = ['light', 'dark', 'system'] as const;
@@ -1180,8 +1181,12 @@ function Workspace({
             working(false);
         }
     }
-    async function stopCompilation() {
-        const targets = jobs.current.filter((job) => job.root === root);
+    async function stopCompilation(all = false) {
+        const pending = jobs.current.filter(job => all || job.root === root);
+        for (const job of pending) if (!job.started) job.superseded = true;
+        const targets = pending.filter(job => job.started);
+        jobs.current = jobs.current.filter(job => job.started || !job.superseded);
+        setRuns(jobs.current);
         try {
             await Promise.all(targets.map((job) => invoke('stop_compile', { jobId: job.id })));
         } catch (e) {
@@ -1189,37 +1194,61 @@ function Workspace({
         }
     }
 
-    async function compile() {
+    async function compile(all = false, clean = false) {
         if (!root || busy || !/\.tex$/i.test(root)) return;
-        const prior = jobs.current.find((run) => run.root === root && !run.superseded);
-        // Repeating the shortcut must never act as Stop. A revised document
-        // can build immediately while the previous snapshot finishes.
-        if (prior?.files === doc.files) return;
-        if (prior) prior.superseded = true;
-        const job: Run = { id: ++lastJob, root, files: doc.files, superseded: false };
-        jobs.current = [...jobs.current, job];
+        const roots = all ? projectRoots(doc.files, root) : [root];
+        const queue: Run[] = [];
+        for (const name of roots) {
+            const prior = jobs.current.find(run => run.root === name && !run.superseded);
+            if (prior?.files === doc.files && !clean) continue;
+            if (prior) prior.superseded = true;
+            queue.push({ id: ++lastJob, root: name, files: doc.files, superseded: false, started: false });
+        }
+        if (!queue.length) return;
+        jobs.current = [...jobs.current, ...queue];
         setRuns(jobs.current);
         previewTarget.current = { root, media: '' };
         ++previewRequest.current;
-        report(root, '');
         message('');
+        // Only send full project snapshots for active workers. Queued entries
+        // share this invocation's immutable draft and can be stopped individually.
+        const worker = async () => {
+            for (let job = queue.shift(); job; job = queue.shift()) {
+                if (!job.superseded) await compileOne(job, clean);
+                else {
+                    jobs.current = jobs.current.filter(run => run !== job);
+                    setRuns(jobs.current);
+                }
+            }
+        };
+        const limit = Math.min(4, Math.max(2, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+        await Promise.all(Array.from({ length: Math.min(limit, queue.length) }, worker));
+    }
+
+    async function compileOne(job: Run, clean: boolean) {
+        const { root: targetRoot } = job;
+        job.started = true;
+        report(targetRoot, '');
         try {
             const [bytes, warnings, syncId, saved, problem, stamp] = await invoke<
                 [string, string[], number | null, string | null, string | null, string | null]
             >('compile', {
-                ...prepareCompilation(doc.files, root, plan),
+                ...prepareCompilation(job.files, targetRoot, targetRoot === root
+                    ? plan : compilationPlan(job.files, targetRoot, compiler)),
+                clean,
                 jobId: job.id,
                 dirty,
                 tab: doc.tab,
             });
             if (job.superseded) return;
+            if (problem && targetRoot !== previewTarget.current.root) message(targetRoot + ' · ' + problem);
             const latest = current.current;
             if (saved && latest.project && !latest.media?.includes(saved)) {
                 current.current = { ...latest, media: [...(latest.media ?? []), saved] };
                 setDoc(current.current);
             }
-            const result = makeProof(root, doc.files, bytes, syncId, warnings, stamp);
-            proofs.current.remember(result, active);
+            const result = makeProof(targetRoot, job.files, bytes, syncId, warnings, stamp);
+            proofs.current.remember(result, targetRoot === root ? active : targetRoot);
             const target = previewTarget.current;
             if (target.media) {
                 // An explicit PDF selection keeps the editor on its own file.
@@ -1229,19 +1258,22 @@ function Workspace({
                 }
                 return;
             }
-            if (target.root !== root) return;
+            if (target.root !== targetRoot) return;
             ++previewRequest.current;
             if (problem) message(problem);
             view(null);
-            if (doc.path) importPdfPosition(doc.path, root);
+            if (doc.path) importPdfPosition(doc.path, targetRoot);
             pdf(result);
             display((mode) => (mode === 'Editor' ? 'Split' : mode));
         } catch (e) {
             const target = previewTarget.current;
             if (job.superseded || String(e).includes('superseded')) return;
             const stopped = String(e).includes('stopped');
-            if (!stopped) report(root, String(e));
-            if (target.media || target.root !== root) return;
+            if (!stopped) {
+                report(targetRoot, String(e));
+                if (target.root !== targetRoot) message('Compilation failed · ' + targetRoot);
+            }
+            if (target.media || target.root !== targetRoot) return;
             if (stopped) message('Compilation stopped.');
             else {
                 view(null);
@@ -1299,7 +1331,7 @@ function Workspace({
             if (e.metaKey || e.ctrlKey) {
                 const act: Record<string, () => unknown> = {
                     s: () => save(e.shiftKey),
-                    enter: compile,
+                    enter: () => compile(e.shiftKey, e.altKey),
                     f: () => findText(e.altKey),
                 };
                 // Option-F can produce "ƒ" in the Mac web view.
@@ -1346,8 +1378,8 @@ function Workspace({
                     rememberCompiler(doc.path, choice);
                     setCompiler(choice);
                 }}
-                compile={() => void compile()}
-                stop={() => void stopCompilation()}
+                compile={compile}
+                stop={stopCompilation}
                 layout={layout}
                 setLayout={setLayout}
             />
@@ -1496,7 +1528,11 @@ function Workspace({
                     : null} />
                 )}
                 <span className="spacer" />
-                {compiling ? (
+                {runs.length > 1 || (building && !compiling) ? (
+                    <button title="Stop all compilations" onClick={() => void stopCompilation(true)}>
+                        Compiling {runs.length} · Stop all
+                    </button>
+                ) : compiling ? (
                     <span role="status">Compiling…</span>
                 ) : (
                     notice &&

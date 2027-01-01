@@ -83,3 +83,18 @@ export function prepareCompilation(
     }
     return { root, files, engine: plan.engine };
 }
+
+// Collect independent documents once. A chapter (including a subfiles
+// document) belongs to its parent even if it can also be run separately.
+export function projectRoots(files: Fields, current: string) {
+    const included = new Set<string>();
+    const roots: string[] = [];
+    for (const [name, body] of Object.entries(files)) {
+        if (!/\.tex$/i.test(name)) continue;
+        const text = visibleTeX(body);
+        for (const link of linkedInputs(files, name, name, text)) included.add(link.file);
+        if (/\\(?:documentclass\b|begin\s*\{document\})/.test(text) &&
+            !/^\s*%\s*!\s*TEX\s+root\s*=/im.test(body)) roots.push(name);
+    }
+    return [current, ...roots.filter(name => name !== current && !included.has(name))];
+}

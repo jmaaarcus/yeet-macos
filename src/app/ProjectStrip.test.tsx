@@ -490,7 +490,7 @@ it('marks each unsaved file independently, including hidden rows and the project
     expect(tab()).toBeNull();
 });
 
-function concurrentBooks() {
+function concurrentBooks(first = project('Alpha')) {
     const original = invoke.getMockImplementation()!;
     const builds: { tab: string; root: string; jobId: number; finish: (label: string) => void }[] = [];
     invoke.mockImplementation(async (cmd, args) => {
@@ -503,7 +503,7 @@ function concurrentBooks() {
         return original(cmd, args);
     });
     invoke.mockResolvedValueOnce({
-        projects: [project('Alpha'), project('Beta')], selected: '/books/Alpha', skipped: 0,
+        projects: [first, project('Beta')], selected: '/books/Alpha', skipped: 0,
     });
     render(<Yeet />);
     return builds;
@@ -625,4 +625,43 @@ it('revalidates a disk-backed PDF when switching back from a second project', as
     await act(async () => clickTab('Alpha'));
     expect(invoke).toHaveBeenCalledWith('last_pdf', { tab:'/books/Alpha', root:'main.tex', known:'first' });
     assertPreview('second');
+});
+
+it('compiles independent roots from one snapshot and skips included chapters', async () => {
+    const first = project('Alpha');
+    first.files['main.tex'] = String.raw`\documentclass{article}\begin{document}\input{chapter}\end{document}`;
+    first.files['part.tex'] = String.raw`% !TEX program = lualatex
+\documentclass{article}\begin{document}B\end{document}`;
+    Object.assign(first.files, { 'chapter.tex': String.raw`\documentclass[main.tex]{subfiles}` });
+    const builds = concurrentBooks(first);
+    await screen.findByLabelText('Source');
+    fireEvent.keyDown(window, { key: 'Enter', metaKey: true, shiftKey: true });
+    expect(builds.map(job => job.root)).toEqual(['main.tex', 'part.tex']);
+    expect(builds[1]).toMatchObject({ engine: 'lualatex' });
+    expect(screen.getByTitle('Stop all compilations')).toBeTruthy();
+    await act(async () => { builds[0]!.finish('main'); builds[1]!.finish('other'); });
+    assertPreview('main');
+    fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true, altKey: true });
+    expect(builds[2]).toMatchObject({ root: 'main.tex', clean: true });
+    await act(async () => builds[2]!.finish('clean'));
+    assertPreview('clean');
+});
+
+it('limits a large batch and cancels waiting roots before submitting them', async () => {
+    const first = project('Alpha');
+    for (let i = 0; i < 9; i++) Object.assign(first.files, {
+        [i + '.tex']: String.raw`\documentclass{article}\begin{document}A\end{document}`,
+    });
+    first.files['main.tex'] = String.raw`\documentclass{article}\begin{document}Main\end{document}`;
+    const builds = concurrentBooks(first);
+    await screen.findByLabelText('Source');
+    fireEvent.click(screen.getByLabelText('Compile'), { shiftKey: true });
+    const active = builds.length;
+    expect(active).toBeGreaterThan(1);
+    expect(active).toBeLessThanOrEqual(4);
+    fireEvent.click(screen.getByTitle('Stop all compilations'));
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === 'stop_compile')).toHaveLength(active);
+    await act(async () => { for (const b of builds) b.finish('done'); });
+    expect(builds).toHaveLength(active);
+    expect(screen.queryByTitle('Stop all compilations')).toBeNull();
 });

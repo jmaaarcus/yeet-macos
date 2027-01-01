@@ -28,8 +28,8 @@ type Props = {
     canFormat: boolean;
     canCompile?: boolean;
     compiling: boolean;
-    compile: () => void;
-    stop: () => void;
+    compile: (all: boolean, clean: boolean) => void;
+    stop: (all: boolean) => void;
     writing?: boolean | undefined;
     undo?: (() => void) | undefined;
     redo?: (() => void) | undefined;
@@ -120,10 +120,10 @@ export function LatexBar(p: Props) {
                     aria-label={p.compiling ? 'Stop compilation' : 'Compile'}
                     title={
                         p.compiling
-                            ? 'Stop compilation'
-                            : shortcut('Compile (⌘Enter) · ') + p.compileFile
+                            ? 'Stop compilation · Shift-click to stop all'
+                            : shortcut(`Compile (⌘Enter) · ${p.compileFile}\nCompile all (⇧⌘Enter)\nClean build (⌥⌘Enter)`)
                     }
-                    onClick={p.compiling ? p.stop : p.compile}
+                    onClick={e => p.compiling ? p.stop(e.shiftKey) : p.compile(e.shiftKey, e.altKey)}
                 >
                     {p.compiling ? (
                         <Stop weight="fill" />

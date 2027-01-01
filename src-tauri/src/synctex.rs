@@ -35,6 +35,7 @@ impl Maps {
     }
 }
 
+#[derive(Clone)]
 pub struct Map {
     data: Vec<u8>,
     base: PathBuf,
@@ -43,6 +44,10 @@ pub struct Map {
 }
 
 impl Map {
+    pub fn size(&self) -> usize {
+        self.data.len() + self.files.iter().map(String::len).sum::<usize>()
+    }
+
     pub fn read(base: &Path, main: &Path, files: &Files) -> Option<Self> {
         let path = main.with_extension("synctex.gz");
         let meta = path.symlink_metadata().ok()?;

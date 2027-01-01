@@ -15,6 +15,7 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 mod assets;
+mod build_cache;
 mod format;
 mod items;
 mod jobs;
@@ -61,6 +62,7 @@ type Files = BTreeMap<String, String>;
 type Result<T> = std::result::Result<T, String>;
 #[derive(Default)]
 struct Library {
+    builds: build_cache::Cache,
     directory: PathBuf,
     originals: Files,
     checked: BTreeMap<String, versions::Stamp>,
@@ -194,6 +196,7 @@ fn project(path: PathBuf) -> Result<(Library, Value)> {
     });
     Ok((
         Library {
+            builds: Default::default(),
             directory,
             originals: files,
             checked: BTreeMap::new(),
@@ -507,7 +510,115 @@ fn build(
     root: &str,
     engine: &str,
     stop: &AtomicBool,
-) -> Result<(Vec<u8>, Vec<String>, Option<synctex::Map>)> {
+) -> Result<build_cache::Product> {
+    if !matches!(engine, "xelatex" | "pdflatex" | "lualatex") {
+        return Err("Unknown TeX engine.".into());
+    }
+    if !safe(root) || !root.to_lowercase().ends_with(".tex") || !files.contains_key(root) {
+        return Err("Select a .tex file with a standard filename.".into());
+    }
+    let bin = tex::for_engine(engine)?;
+    let mut paths = vec![];
+    if lib.folder {
+        collect(&lib.directory, &lib.directory, &mut paths, &mut 5000)?;
+        let pdf = Path::new(root).with_extension("pdf");
+        paths.retain(|name| !files.contains_key(&relative(name)) && name != &pdf);
+        for name in &paths {
+            if stop.load(Ordering::Acquire) {
+                return Err("Compilation stopped.".into());
+            }
+            let origin = lib.directory.join(name);
+            if origin.canonicalize().map_err(error)? != origin {
+                return Err(format!("Project path changed: {}", name.display()));
+            }
+        }
+    }
+    if stop.load(Ordering::Acquire) {
+        return Err("Compilation stopped.".into());
+    }
+    let inputs = build_cache::Inputs::read(lib, root, engine, &bin, &paths);
+    let prior = inputs.as_ref().and_then(|key| lib.builds.get(key));
+    if let Some(hit) = prior.as_ref().filter(|e| e.unchanged(files)) {
+        return Ok(hit.result.clone());
+    }
+
+    let seed = prior.as_ref().and_then(|e| e.seed(files));
+    let started = Instant::now();
+    let run = |seed: Option<&build_cache::Aux>| -> Result<_> {
+        let tmp = tempfile::tempdir().map_err(error)?;
+        let dir = tmp.path();
+        // No user latexmkrc or compilation in the original folder.
+        for name in &paths {
+            let origin = lib.directory.join(name);
+            if origin.canonicalize().map_err(error)? != origin {
+                return Err(format!("Project path changed: {}", name.display()));
+            }
+            let dest = dir.join(name);
+            fs::create_dir_all(dest.parent().unwrap()).map_err(error)?;
+            assets::stage(&origin, &dest, stop)
+                .map_err(|reason| format!("{}: {reason}", name.display()))?;
+        }
+        for (name, body) in files {
+            if stop.load(Ordering::Acquire) {
+                return Err("Compilation stopped.".into());
+            }
+            if !safe(name) || !source(Path::new(name)) {
+                return Err(format!("Unsupported filename: {name}"));
+            }
+            let dest = dir.join(name);
+            fs::create_dir_all(dest.parent().unwrap()).map_err(error)?;
+            fs::write(dest, body).map_err(error)?;
+        }
+        let main = dir.join(root);
+        if let Some(aux) = seed {
+            aux.restore(&main)?;
+        }
+        let quick = seed.is_some() && engine == "pdflatex";
+        run_engine(dir, &main, engine, &bin, quick, stop, started)?;
+        let aux = build_cache::Aux::read(&main);
+        if quick && !seed.is_some_and(|prior| prior.stable(&aux, &main)) {
+            // Changed labels, a bibliography, additional outputs or a request for
+            // another pass require the usual latexmk dependency resolution.
+            return Err("Full build required.".to_owned());
+        }
+        let pdf = main.with_extension("pdf");
+        Ok((
+            (
+                fs::read(pdf).map_err(error)?,
+                vietnamese_warnings(&main.with_extension("log")),
+                synctex::Map::read(dir, &main, files),
+            ),
+            aux,
+        ))
+    };
+    // A stale auxiliary file can break a perfectly valid revised document.
+    // Retry once in an empty directory, never after cancellation or timeout.
+    let (result, aux) = match run(seed) {
+        Err(e)
+            if seed.is_some() && !stop.load(Ordering::Acquire) && e != "Compilation timed out." =>
+        {
+            run(None)?
+        }
+        attempt => attempt?,
+    };
+    if let Some(inputs) = inputs {
+        if !stop.load(Ordering::Acquire)
+            && build_cache::Inputs::read(lib, root, engine, &bin, &paths).as_ref() == Some(&inputs)
+        {
+            lib.builds.put(inputs, files, &result, aux);
+        }
+    }
+    Ok(result)
+}
+fn run_engine(
+    dir: &Path,
+    main: &Path,
+    engine: &str,
+    bin: &Path,
+    quick: bool,
+    stop: &AtomicBool,
+    start: Instant,
+) -> Result<()> {
     #[cfg(unix)]
     use std::os::unix::process::CommandExt;
     #[cfg(unix)]
@@ -519,50 +630,13 @@ fn build(
         "pdflatex" => "-pdf",
         _ => return Err("Unknown TeX engine.".into()),
     };
-    if !safe(root) || !root.to_lowercase().ends_with(".tex") || !files.contains_key(root) {
-        return Err("Select a .tex file with a standard filename.".into());
-    }
-    let bin = tex::for_engine(engine)?;
-    let tmp = tempfile::tempdir().map_err(error)?;
-    let dir = tmp.path();
-    // No user latexmkrc or compilation in the original folder.
-    if lib.folder {
-        let mut paths = vec![];
-        collect(&lib.directory, &lib.directory, &mut paths, &mut 5000)?;
-        for name in paths {
-            if files.contains_key(name.to_string_lossy().as_ref())
-                || name == Path::new(root).with_extension("pdf")
-            {
-                continue;
-            }
-            let origin = lib.directory.join(&name);
-            if origin.canonicalize().map_err(error)? != origin {
-                return Err(format!("Project path changed: {}", name.display()));
-            }
-            let dest = dir.join(&name);
-            fs::create_dir_all(dest.parent().unwrap()).map_err(error)?;
-            assets::stage(&origin, &dest, stop)
-                .map_err(|reason| format!("{}: {reason}", name.display()))?;
-        }
-    }
-    for (name, body) in files {
-        if stop.load(Ordering::Acquire) {
-            return Err("Compilation stopped.".into());
-        }
-        if !safe(name) || !source(Path::new(name)) {
-            return Err(format!("Unsupported filename: {name}"));
-        }
-        let dest = dir.join(name);
-        fs::create_dir_all(dest.parent().unwrap()).map_err(error)?;
-        fs::write(dest, body).map_err(error)?;
-    }
-    let main = dir.join(root);
+    let tool = if quick { engine } else { "latexmk" };
     let log = dir.join(".build-log");
     let output = fs::File::create(&log).map_err(error)?;
     #[cfg(windows)]
-    let mut command = win::tex("latexmk", dir, &bin)?;
+    let mut command = win::tex(tool, dir, bin)?;
     #[cfg(unix)]
-    let mut command = Command::new(bin.join("latexmk"));
+    let mut command = Command::new(bin.join(tool));
     #[cfg(unix)]
     command
         .current_dir(main.parent().unwrap())
@@ -571,7 +645,7 @@ fn build(
         .env(
             "PATH",
             std::env::join_paths([
-                bin.as_path(),
+                bin,
                 Path::new("/opt/homebrew/bin"),
                 Path::new("/usr/local/bin"),
                 Path::new("/usr/bin"),
@@ -588,15 +662,21 @@ fn build(
         .env("shell_escape", "f");
     #[cfg(target_os = "macos")]
     if engine == "lualatex" {
-        if let Some(dist) = mactex_dist(&bin) {
+        if let Some(dist) = mactex_dist(bin) {
             // latexmk overwrites the unqualified TEXMFOUTPUT with its aux dir.
             command.env("TEXMFOUTPUT_lualatex", dist);
         }
     }
+    if stop.load(Ordering::Acquire) {
+        return Err("Compilation stopped.".into());
+    }
+    if quick {
+        command.arg("-recorder");
+    } else {
+        command.args(["-norc", mode]);
+    }
     let mut child = command
         .args([
-            "-norc",
-            mode,
             "-no-shell-escape",
             "-interaction=nonstopmode",
             "-halt-on-error",
@@ -614,7 +694,6 @@ fn build(
             #[cfg(not(windows))]
             "Install MacTeX with latexmk to compile PDFs. You can still edit and save.".to_string()
         })?;
-    let start = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().map_err(error)? {
             break status;
@@ -635,10 +714,10 @@ fn build(
             }
             .into());
         }
-        std::thread::sleep(Duration::from_millis(75));
+        std::thread::sleep(Duration::from_millis(10));
     };
     let pdf = main.with_extension("pdf");
-    if !status.success() || !pdf.is_file() {
+    if !status.success() || !pdf.symlink_metadata().is_ok_and(|m| m.is_file()) {
         let output = fs::read_to_string(log).unwrap_or_default();
         let lines: Vec<_> = output.lines().collect();
         let index = lines
@@ -655,12 +734,9 @@ fn build(
             .take(1800)
             .collect());
     }
-    Ok((
-        fs::read(pdf).map_err(error)?,
-        vietnamese_warnings(&main.with_extension("log")),
-        synctex::Map::read(dir, &main, files),
-    ))
+    Ok(())
 }
+
 #[tauri::command]
 async fn compile(
     app: AppHandle,
@@ -670,6 +746,7 @@ async fn compile(
     engine: String,
     tab: Option<PathBuf>,
     dirty: bool,
+    clean: Option<bool>,
 ) -> Result<(
     String,
     Vec<String>,
@@ -695,9 +772,13 @@ async fn compile(
             let mut libraries = state.libraries.lock().unwrap();
             let lib = libraries.get(key)?;
             job.check()?;
+            if clean.unwrap_or(false) {
+                lib.builds.forget(&root);
+            }
             (
                 Library {
                     directory: lib.directory.clone(),
+                    builds: lib.builds.clone(),
                     folder: lib.folder,
                     ..Library::default()
                 },
