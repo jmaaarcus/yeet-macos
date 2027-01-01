@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { FindBar } from './FindBar';
 import { MediaPreview } from './MediaPreview';
+import { PreviewName } from './PreviewControls';
 import { Visual } from './Visual';
 
 vi.mock('../components/editor/pdf-view', () => ({
@@ -47,10 +48,12 @@ it('keeps standalone PDF controls in the footer and restores zoom only for that 
             data="JVBERg=="
             storage="a"
             dock={dock}
-            close={close}
         />
     );
-    const tree = render(preview);
+    const tree = render(<>
+        <PreviewName file="a.pdf" close={close} />
+        {preview}
+    </>);
     const pages = screen.getByText('Load pages');
     expect(pages.getAttribute('data-offset')).toBe('a:offset');
     fireEvent.click(pages);
@@ -82,30 +85,23 @@ it('keeps standalone PDF controls in the footer and restores zoom only for that 
     expect(dock.contains(screen.getByText('110%'))).toBe(true);
 });
 it('uses the same footer navigation for the compilation result', () => {
-    const save = vi.fn();
     render(
         <Visual
             dock={dock}
-            preview={{ output: 'main.pdf', key: 'result', warnings: [] }}
-            bytes={new Uint8Array([1])}
+            preview={{ data: new Uint8Array([1]), key: 'result', warnings: [] }}
             doc={{ files: { 'main.tex': '' }, root: 'main.tex' }}
             building={false}
             failure=""
             jump={vi.fn()}
             onPoint={undefined}
             spot={undefined}
-            close={null}
-            reveal={null}
-            savePDF={save}
         />,
     );
     fireEvent.click(screen.getByText('Load pages'));
     expect(dock.contains(screen.getByLabelText('Page number'))).toBe(true);
     fireEvent.click(screen.getByLabelText('Zoom in'));
     expect(dock.contains(screen.getByText('110%'))).toBe(true);
-    expect(save).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByLabelText('Save PDF · main.pdf'));
-    expect(save).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: /Save PDF/ })).toBeNull();
 });
 it('dismisses Find options before closing the search panel without replacing content', () => {
     const close = vi.fn(),

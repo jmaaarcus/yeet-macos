@@ -55,3 +55,13 @@ char *yeet_symbols(const char *requested) {
     }
 }
 void yeet_free_symbols(char *value) { free(value); }
+
+// Never fall back to permanent deletion when a volume has no Trash.
+bool yeet_trash(const char *path) {
+    @autoreleasepool {
+        NSString *name = [NSString stringWithUTF8String:path];
+        if (!name) return false;
+        NSURL *file = [NSURL fileURLWithPath:name];
+        return [[NSFileManager defaultManager] trashItemAtURL:file resultingItemURL:NULL error:NULL];
+    }
+}

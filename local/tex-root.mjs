@@ -17,7 +17,7 @@ function source(text) {
         .replace(/(^|[^\\])(?:\\\\)*%.*$/gm, '$1')
         .replace(/\\begin\{(verbatim\*?|lstlisting|minted|comment)\}[\s\S]*?\\end\{\1\}/g, '');
 }
-function resolve(files, base, name) {
+function resolve(files, base, name, extension = 'tex') {
     const parts = base.split('/').slice(0, -1);
     for (const segment of name.trim().split('/')) {
         if (segment === '..') {
@@ -25,9 +25,16 @@ function resolve(files, base, name) {
             parts.pop();
         } else if (segment && segment !== '.') parts.push(segment);
     }
-    const p = parts.join('/');
-    if (/\.tex$/i.test(p) && Object.hasOwn(files, p)) return p;
-    if (Object.hasOwn(files, p + '.tex')) return p + '.tex';
+    const path = parts.join('/');
+    const p = path.toLowerCase().endsWith('.' + extension) ? path : path + '.' + extension;
+    if (Object.hasOwn(files, p)) return p;
+    // The macOS directory entry and the spelling in the source may differ.
+    if (/[^\x00-\x7f]/.test(p)) {
+        for (const form of ['NFC', 'NFD']) {
+            const normalized = p.normalize(form);
+            if (Object.hasOwn(files, normalized)) return normalized;
+        }
+    }
 }
 // Callers building the outline supply masked TeX so offsets match the original source.
 export function linkedInputs(files, root, file, text) {
@@ -138,7 +145,7 @@ export function compileRoot(files, active, current, folder = '') {
 }
 
 // Only select installed engine names. Magic comments never become shell arguments.
-export function detectEngine({ files, root, engine }) {
+export function compilerProfile({ files, root, engine }) {
     const main = files[root] || '';
     const directive =
         /^[ \t]*%[ \t]*![ \t]*tex[ \t]+(?:ts-)?program[ \t]*=[ \t]*(pdf|xe|lua)latex[ \t]*\r?$/im.exec(
@@ -147,34 +154,60 @@ export function detectEngine({ files, root, engine }) {
                 .split(/\r?\n/, 25)
                 .join('\n'),
         );
-    if (directive) return directive[1].toLowerCase() + 'latex';
-
     const seen = new Set();
     const packages = new Set();
+    const encodings = new Set();
     let lua = false;
     let xe = false;
+    function local(name, file, extension) {
+        const target = resolve(files, root, name, extension) || resolve(files, file, name, extension);
+        if (target) inspect(target);
+    }
     function inspect(file) {
         if (seen.has(file) || seen.size >= 600) return;
         seen.add(file);
-        const preamble = source(files[file] || '').split(/\\begin\s*\{document\}/, 1)[0];
+        const preamble = source(files[file] || '').split(/\\begin\s*\{document\}|\\endinput\b/, 1)[0];
         lua ||= /\\(?:directlua|latelua|luatexversion)\b/.test(preamble);
         xe ||= /\\XeTeX[a-zA-Z]+/.test(preamble);
         for (const m of preamble.matchAll(
-            /\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\]\s*)?\{([^{}]*)\}/g,
-        ))
-            for (const name of m[1].split(',')) packages.add(name.trim().toLowerCase());
+            /\\(usepackage|RequirePackage(?:WithOptions)?|documentclass|LoadClass(?:WithOptions)?)\s*(?:\[([^\]]*)\]\s*)?\{([^{}]*)\}/g,
+        )) {
+            const isClass = /class/i.test(m[1]);
+            for (const name of m[3].split(',').map((s) => s.trim())) {
+                if (!name) continue;
+                if (!isClass) packages.add(name.toLowerCase());
+                if (name === 'fontenc') {
+                    for (const enc of (m[2] || '').split(',')) encodings.add(enc.trim().toUpperCase());
+                }
+                local(name, file, isClass ? 'cls' : 'sty');
+            }
+        }
+        for (const m of preamble.matchAll(/\\input\s*\{([^{}]+\.(sty|cls))\}/g))
+            local(m[1], file, m[2]);
         for (const link of linkedInputs(files, root, file, preamble)) inspect(link.file);
     }
     inspect(root);
-    if (
+    const t5 = packages.has('vietnam') || packages.has('vntex') || encodings.has('T5');
+    let legacy = false;
+    let selected;
+    if (directive) selected = directive[1].toLowerCase() + 'latex';
+    else if (
         lua ||
         ['luacode', 'luatexja', 'luatexbase', 'luaotfload', 'luamplib'].some((k) => packages.has(k))
     )
-        return 'lualatex';
-    if (xe || packages.has('xecjk') || packages.has('xunicode')) return 'xelatex';
-    if (['fontspec', 'unicode-math', 'polyglossia'].some((k) => packages.has(k)))
-        return engine === 'lualatex' ? 'lualatex' : 'xelatex';
-    if (packages.has('inputenc')) return 'pdflatex';
-    // Preserve the working compiler of a legacy project when there is no reliable hint.
-    return ['pdflatex', 'lualatex'].includes(engine) ? engine : 'xelatex';
+        selected = 'lualatex';
+    else if (xe || packages.has('xecjk') || packages.has('xunicode')) selected = 'xelatex';
+    else if (['fontspec', 'unicode-math', 'polyglossia'].some((k) => packages.has(k)))
+        selected = engine === 'lualatex' ? 'lualatex' : 'xelatex';
+    // XeTeX can exit successfully while dropping Vietnamese letters in T5 fonts.
+    else if (t5 || packages.has('inputenc')) selected = 'pdflatex';
+    else {
+        selected = ['pdflatex', 'lualatex'].includes(engine) ? engine : 'xelatex';
+        legacy = encodings.has('T1') || encodings.has('OT1');
+    }
+    return { engine: selected, t5, legacy };
+}
+
+export function detectEngine(project) {
+    return compilerProfile(project).engine;
 }

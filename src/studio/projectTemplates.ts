@@ -98,7 +98,8 @@ function ieee(mode: 'conference' | 'journal') {
                 '\n\\begin{IEEEkeywords}\n% Keywords\n\\end{IEEEkeywords}',
             body: sections(research),
             bibliography: tex`\bibliographystyle{IEEEtran}
-\bibliography{references}`,
+% Uncomment after adding your first citation.
+% \bibliography{references}`,
         });
 }
 function thesis(cls: string, titles: string[], packages = '') {

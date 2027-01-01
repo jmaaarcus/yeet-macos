@@ -14,6 +14,8 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 import { PdfPageCache, type PageImage } from './pdf-cache';
 import { pageKey } from './pdf-page-key';
+import { pageAt, readingAt, readOffset, restoreReading, type Reading } from './pdf-reading';
+import { queueOffset, readPosition } from '../../app/positions';
 
 const GAP = 6; // spacing in the standalone and attachment viewers
 const RERENDER_MS = 150;
@@ -173,10 +175,6 @@ export function PdfView({
     );
     const fitRef = useRef(scaleFor);
     fitRef.current = scaleFor;
-    useLayoutEffect(() => {
-        const el = scrollRef.current;
-        if (edgeToEdge && el) el.scrollLeft = Math.max(0, (el.scrollWidth - el.clientWidth) / 2);
-    }, [edgeToEdge, width, factor]);
 
     // load a new document; pre-render what is on screen, then swap
     useEffect(() => {
@@ -346,29 +344,26 @@ export function PdfView({
                 inline: 'nearest',
             });
     }, [jumpPage, readyForJump]);
-    // A gapless stack scales linearly with its width. Remember the top of the
-    // viewport before the browser clamps scrollTop to a shorter document.
-    const readingOffset = useRef<number | null>(null);
+    const reading = useRef<Reading | null>(null);
     const pageWidth = width * factor;
     useLayoutEffect(() => {
         const el = scrollRef.current;
-        if (!el || !edgeToEdge || !pageWidth || !readyForJump) return;
-        if (readingOffset.current === null) {
-            const saved = readingKey && localStorage.getItem(readingKey);
-            readingOffset.current =
-                saved && Number.isFinite(Number(saved))
-                    ? Math.max(0, Number(saved))
-                    : el.scrollTop / pageWidth;
+        if (!el || !edgeToEdge || !pageWidth || !doc) return;
+        const saved = reading.current ?? (readingKey ? readOffset(readPosition(readingKey)) : null);
+        if (saved !== null) restoreReading(el, hosts.current, saved, pageWidth);
+        else el.scrollLeft = Math.max(0, (el.scrollWidth - el.clientWidth) / 2);
+        function remember() {
+            if (!el || el.clientWidth !== width) return;
+            const next = readingAt(el, hosts.current, reading.current?.horizontal);
+            if (!next) return;
+            reading.current = next;
+            if (readingKey) queueOffset(readingKey, JSON.stringify(next));
         }
-        el.scrollTop = readingOffset.current * pageWidth;
-        const remember = () => {
-            if (el.clientWidth !== width || (readingKey && !el.clientHeight)) return;
-            readingOffset.current = el.scrollTop / pageWidth;
-            if (readingKey) localStorage.setItem(readingKey, String(readingOffset.current));
-        };
+        // Capture restored geometry even when the browser emits no scroll event.
+        remember();
         el.addEventListener('scroll', remember, { passive: true });
         return () => el.removeEventListener('scroll', remember);
-    }, [edgeToEdge, pageWidth, width, readyForJump, readingKey]);
+    }, [edgeToEdge, pageWidth, width, doc, readingKey]);
 
     useLayoutEffect(() => {
         const el = scrollRef.current;
@@ -376,14 +371,7 @@ export function PdfView({
         let last = -1;
         const update = () => {
             const at = el.getBoundingClientRect().top + Math.min(160, el.clientHeight / 3);
-            let lo = 0,
-                hi = doc.sizes.length - 1;
-            while (lo < hi) {
-                const mid = (lo + hi) >> 1;
-                const host = hosts.current[mid];
-                if (host && host.getBoundingClientRect().bottom < at) lo = mid + 1;
-                else hi = mid;
-            }
+            const lo = pageAt(hosts.current, at);
             if (lo !== last) onPage({ current: lo + 1, count: doc.sizes.length });
             last = lo;
         };

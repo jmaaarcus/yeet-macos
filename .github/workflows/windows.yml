@@ -1,0 +1,73 @@
+name: Windows x64
+on:
+  workflow_dispatch:
+  push:
+    branches: ['build/yeet-*-windows']
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+          key: windows-msvc-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: windows-msvc-${{ hashFiles('Cargo.lock') }}-
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Test Rust on Windows
+        run: cargo test --locked --release -p yeet
+      - name: Build per-user NSIS installer
+        run: pnpm build:windows
+      - name: Install and launch Yeet in a clean Windows profile
+        shell: pwsh
+        run: |
+          $file = @(Get-ChildItem target/release/bundle/nsis/*-setup.exe)
+          if ($file.Count -ne 1) { throw "Expected one installer" }
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          $out = Join-Path $env:RUNNER_TEMP "YeetSmoke"
+          $installer = Start-Process $file[0].FullName -ArgumentList "/S", "/D=$out" -PassThru
+          if (-not $installer.WaitForExit(180000) -or $installer.ExitCode -ne 0) { throw "Install failed" }
+          $exe = Join-Path $out "yeet.exe"
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash target/release/yeet.exe).Hash) { throw "Installed binary mismatch" }
+          $app = Start-Process $exe -PassThru
+          try {
+            foreach ($n in 1..45) {
+              Start-Sleep -Seconds 1
+              $app.Refresh()
+              if ($app.HasExited) { throw "Yeet exited early" }
+              if ($app.MainWindowTitle -eq 'Yeet' -and $app.Responding) { break }
+            }
+            if ($app.MainWindowTitle -ne 'Yeet' -or -not $app.Responding) { throw "No responsive Yeet window" }
+            Write-Host "Verified Yeet $version on Windows x64"
+          } finally {
+            if (-not $app.HasExited) { [void]$app.CloseMainWindow() }
+          }
+          New-Item -Type Directory -Path installer
+          Copy-Item $file[0].FullName "installer/Yeet-$version-windows-x64-setup.exe"
+          Get-FileHash installer/*.exe | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yeet-windows-x64
+          path: installer/*.exe
+          if-no-files-found: error
+          retention-days: 7

@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { PdfView } from '../components/editor/pdf-view';
-import { X } from './Icons';
 import { from64 } from './io';
-import { IconButton, Loading, Notice } from './MacControls';
+import { Loading, Notice } from './MacControls';
 import { PreviewControls } from './PreviewControls';
+import { readPosition, storePosition } from '../app/positions';
 
 const imageTypes: Record<string, string> = {
     svg: 'svg+xml',
@@ -25,10 +25,9 @@ type Props = {
     data: string | undefined;
     storage: string;
     dock: HTMLDivElement | null;
-    close?: () => void;
 };
 
-export function MediaPreview({ file, data, close, dock, storage }: Props) {
+export function MediaPreview({ file, data, dock, storage }: Props) {
     const encoded = data;
     const [problem, warn] = useState('');
     const [zoom, setZoom] = useState(() =>
@@ -36,19 +35,22 @@ export function MediaPreview({ file, data, close, dock, storage }: Props) {
             100,
             Math.min(
                 400,
-                Number(localStorage.getItem(storage + ':zoom')) || 100,
+                Number(readPosition(storage + ':zoom')) || 100,
             ),
         ),
     );
-    const [target, go] = useState<{ number: number }>({ number: 1 });
-    useEffect(() => {
-        localStorage.setItem(storage + ':zoom', String(zoom));
-    }, [storage, zoom]);
+    const [target, go] = useState(() => ({
+        number: Math.max(1, Number(readPosition(storage + ':page')) || 1),
+    }));
     const [page, position] = useState({ current: 1, count: 0 });
+    useEffect(() => {
+        if (page.count) storePosition(storage + ':page', String(page.current));
+        storePosition(storage + ':zoom', String(zoom));
+    }, [storage, zoom, page]);
     const isPDF = /\.pdf$/i.test(file);
     const mime = imageTypes[file.split('.').at(-1)!.toLowerCase()];
-    const bytes = useMemo(
-        () => (isPDF && encoded ? from64(encoded) : null),
+    const pdf = useMemo(
+        () => (isPDF && encoded ? { bytes: from64(encoded), key: crypto.randomUUID() } : null),
         [isPDF, encoded],
     );
     const unavailable =
@@ -58,19 +60,6 @@ export function MediaPreview({ file, data, close, dock, storage }: Props) {
             {dock &&
                 createPortal(
                     <div className="pdf-tools">
-                        <div className="opened-file">
-                            <span className="truncate" title={file}>
-                                {file.split('/').at(-1)}
-                            </span>
-                            {close && (
-                                <IconButton
-                                    label="Close preview"
-                                    onClick={close}
-                                >
-                                    <X />
-                                </IconButton>
-                            )}
-                        </div>
                         <PreviewControls
                             page={isPDF ? page : null}
                             go={(number) => go({ number })}
@@ -84,11 +73,11 @@ export function MediaPreview({ file, data, close, dock, storage }: Props) {
             {problem && <Notice error>{problem}</Notice>}
             {encoded === undefined ? (
                 !problem && <Loading>Opening file…</Loading>
-            ) : bytes ? (
+            ) : pdf ? (
                 <div className="pdfview">
                     <PdfView
-                        source={bytes}
-                        docKey={storage}
+                        source={pdf.bytes}
+                        docKey={pdf.key}
                         zoom={zoom / 100}
                         onPage={position}
                         edgeToEdge

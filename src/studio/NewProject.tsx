@@ -1,3 +1,4 @@
+import { displayPath } from '../app/platform';
 import { useEffect, useRef, useState } from 'react';
 
 import type { Manuscript } from './document';
@@ -176,13 +177,13 @@ export function NewProject({
                                     type="button"
                                     className="picker-value destination"
                                     aria-label="Destination"
-                                    title={destination || 'Choose Folder…'}
+                                    title={destination ? displayPath(destination) : 'Choose Folder…'}
                                     disabled={locked}
                                     onClick={() => void pick()}
                                 >
                                     <span dir={destination ? 'rtl' : 'ltr'}>
                                         <bdi>
-                                            {destination || 'Choose Folder…'}
+                                            {destination ? displayPath(destination) : 'Choose Folder…'}
                                         </bdi>
                                     </span>
                                     <FolderOpen />

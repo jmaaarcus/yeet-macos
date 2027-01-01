@@ -1,3 +1,4 @@
+import { shortcut } from '../app/platform';
 import {
     useEffect,
     useState,
@@ -9,59 +10,41 @@ import { createPortal } from 'react-dom';
 import { PdfView } from '../components/editor/pdf-view';
 import { DetailButton } from './Details';
 import type { Manuscript, Span } from './document';
-import { FloppyDisk, FolderOpen, WarningCircle, X } from './Icons';
+import { WarningCircle } from './Icons';
 import { PreviewControls } from './PreviewControls';
+import { readPosition, storePosition } from '../app/positions';
+import type { Proof } from './proof';
 
-export type Result = {
-    pdf: string;
-    output: string;
-    warnings: string[];
-    passes: number;
-    engine: string;
-    tool: string;
-    source: Manuscript;
-    key: string;
-    syncId?: string;
-    unverified?: boolean;
-};
 type Props = {
     children?: ReactNode;
     storage?: string;
     dock: HTMLDivElement | null;
-    preview: Pick<Result, 'output' | 'key' | 'warnings'> | null;
-    savePDF?: () => void;
-    bytes: Uint8Array | null;
+    preview: Pick<Proof, 'data' | 'key' | 'warnings'> | null;
     doc: Pick<Manuscript, 'root' | 'files'>;
     building: boolean;
     failure: string;
     jump: (s: Span) => void;
     onPoint: ComponentProps<typeof PdfView>['onPoint'];
     spot: ComponentProps<typeof PdfView>['spot'];
-    close: (() => void) | null;
-    reveal: (() => void) | null;
 };
 export function Visual({
     children,
     storage,
     dock,
     preview,
-    bytes,
     doc,
     building,
     failure,
     jump,
     onPoint,
     spot,
-    close,
-    reveal,
-    savePDF,
 }: Props) {
     const [percent, setPercent] = useState(() =>
         Math.max(
             100,
             Math.min(
-                300,
-                Number(storage && localStorage.getItem(storage + ':zoom')) ||
+                400,
+                Number(storage && readPosition(storage + ':zoom')) ||
                     100,
             ),
         ),
@@ -70,55 +53,28 @@ export function Visual({
     const [target, go] = useState<{ number: number }>(() => ({
         number: Math.max(
             1,
-            Number(storage && localStorage.getItem(storage + ':page')) || 1,
+            Number(storage && readPosition(storage + ':page')) || 1,
         ),
     }));
     useEffect(() => {
         if (!storage) return;
         if (page.count)
-            localStorage.setItem(storage + ':page', String(page.current));
-        localStorage.setItem(storage + ':zoom', String(percent));
+            storePosition(storage + ':page', String(page.current));
+        storePosition(storage + ':zoom', String(percent));
     }, [page, percent, storage]);
-    const output = preview?.output || doc.root.replace(/\.tex$/i, '.pdf');
     return (
         <section className="pdf-area" aria-label="Visual">
             {dock &&
                 createPortal(
                     <div className="pdf-tools">
-                        {savePDF && (
-                            <button
-                                className="output"
-                                aria-label={'Save PDF · ' + output}
-                                title={'Save PDF · ' + output}
-                                onClick={savePDF}
-                            >
-                                <FloppyDisk />
-                                <span>{output}</span>
-                            </button>
-                        )}
-                        {reveal && (
-                            <button
-                                className="output"
-                                title={'Show in Finder · ' + output}
-                                onClick={reveal}
-                            >
-                                <FolderOpen />
-                                <span>{output}</span>
-                            </button>
-                        )}
-                        <span className="spacer" />
-                        {bytes && (
+                        {preview && (
                             <PreviewControls
                                 page={page}
                                 go={(n) => go({ number: n })}
                                 percent={percent}
                                 setPercent={setPercent}
+                                max={400}
                             />
-                        )}
-                        {close && (
-                            <button title="Hide Visual" onClick={close}>
-                                <X />
-                            </button>
                         )}
                     </div>,
                     dock,
@@ -186,7 +142,7 @@ export function Visual({
                 preview &&
                 preview.warnings.length > 0 && (
                     <DetailButton
-                        label={preview.warnings.length + ' warnings'}
+                        label={preview.warnings.length === 1 ? '1 warning' : preview.warnings.length + ' warnings'}
                         className="compile-badge"
                         large
                     >
@@ -194,10 +150,10 @@ export function Visual({
                     </DetailButton>
                 )}
             {children ??
-                (preview && bytes ? (
+                (preview ? (
                     <div className="pdfview">
                         <PdfView
-                            source={bytes}
+                            source={preview.data}
                             docKey={preview.key}
                             zoom={percent / 100}
                             edgeToEdge
@@ -214,7 +170,7 @@ export function Visual({
                             {building ? (
                                 <p>Compiling {doc.root}…</p>
                             ) : (
-                                <p>Press ⌘Enter to compile {doc.root}.</p>
+                                <p>Press {shortcut('⌘Enter')} to compile {doc.root}.</p>
                             )}
                         </div>
                     )

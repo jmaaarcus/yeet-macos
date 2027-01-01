@@ -47,6 +47,10 @@ export function Picker<T extends string>({
         trigger.current?.focus({ preventScroll: true });
     }
     useLayoutEffect(() => {
+        if (disabled && open) {
+            setOpen(false);
+            return;
+        }
         if (!open) {
             setQuery('');
             setLimit(60);
@@ -114,7 +118,7 @@ export function Picker<T extends string>({
             window.removeEventListener('resize', place);
             window.removeEventListener('scroll', place, true);
         };
-    }, [open, composer]);
+    }, [open, composer, disabled]);
     const control = (
         <>
             <button

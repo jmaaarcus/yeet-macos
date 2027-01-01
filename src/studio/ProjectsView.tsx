@@ -1,66 +1,46 @@
-import { ArrowRight, FolderOpen, Moon, Plus, Settings, Sun } from './Icons';
-import { EmptyState, IconButton, Loading } from './MacControls';
+import { windows, displayPath } from '../app/platform';
+import type { ReactNode } from 'react';
+import { FolderOpen, Plus, Trash } from './Icons';
+import { EmptyState, Loading } from './MacControls';
 import { FormRows } from './MacSheet';
 
 export type RecentProject = {
     id: string;
     title: string;
     stamp: number;
+    identity?: string;
     directory?: string | undefined;
 };
 type Props = {
+    tools?: ReactNode;
     mark: string;
-    appTitle?: string;
-    dark: boolean;
-    theme: (dark: boolean) => void;
-    settings: () => void;
     busy: boolean;
     create: () => void;
     openFolder: () => void;
     openRecent: (id: string) => void;
+    manage: (project: RecentProject) => void;
     listing: boolean;
     recent: RecentProject[];
 };
 export function ProjectsView({
+    tools,
     mark,
-    appTitle,
-    dark,
-    theme,
-    settings,
     busy,
     create,
     openFolder,
     openRecent,
+    manage,
     listing,
     recent,
 }: Props) {
     return (
         <>
-            <header data-tauri-drag-region="">
-                <span />
-                {appTitle && <strong>{appTitle}</strong>}
-                <div className="push row">
-                    <IconButton
-                        label="Appearance"
-                        aria-pressed={dark}
-                        onClick={() => theme(!dark)}
-                    >
-                        {dark ? <Sun /> : <Moon />}
-                    </IconButton>
-                    <IconButton
-                        label="Settings"
-                        aria-haspopup="dialog"
-                        onClick={settings}
-                    >
-                        <Settings />
-                    </IconButton>
-                </div>
-            </header>
             <main className="scroll">
                 <section className="home-content">
                     <div className="home-heading">
                         <img src={mark} alt="" />
                         <h1 className="display-title">Projects</h1>
+                        {tools}
                     </div>
                     <div className="row home-actions">
                         <button
@@ -86,31 +66,47 @@ export function ProjectsView({
                     {!!recent.length && (
                         <FormRows>
                             {recent.map((r) => (
-                                <button
-                                    disabled={busy}
-                                    className="project"
-                                    key={r.id}
-                                    onClick={() => openRecent(r.id)}
-                                >
-                                    <FolderOpen weight="duotone" />
-                                    <span
-                                        className="recent-name"
-                                        title={r.directory}
+                                <div key={r.id} className="recent-project">
+                                    <button
+                                        disabled={busy}
+                                        className="project"
+                                        onClick={() => openRecent(r.id)}
+                                        onKeyDown={(e) => {
+                                            if ((e.metaKey || (windows && e.ctrlKey)) && ['Backspace', 'Delete'].includes(e.key)) {
+                                                e.preventDefault();
+                                                manage(r);
+                                            }
+                                        }}
                                     >
-                                        <b>{r.title}</b>
-                                        <small>{r.directory || 'Draft'}</small>
-                                    </span>
-                                    <small>
-                                        {new Date(r.stamp).toLocaleString(
-                                            undefined,
-                                            {
-                                                dateStyle: 'medium',
-                                                timeStyle: 'short',
-                                            },
-                                        )}
-                                    </small>
-                                    <ArrowRight />
-                                </button>
+                                        <FolderOpen weight="duotone" />
+                                        <span
+                                            className="recent-name"
+                                            title={r.directory && displayPath(r.directory)}
+                                        >
+                                            <b>{r.title}</b>
+                                            <small>{r.directory ? displayPath(r.directory) : 'Draft'}</small>
+                                        </span>
+                                        <small>
+                                            {new Date(r.stamp).toLocaleString(
+                                                undefined,
+                                                {
+                                                    dateStyle: 'medium',
+                                                    timeStyle: 'short',
+                                                },
+                                            )}
+                                        </small>
+                                    </button>
+                                    <button
+                                        className="delete-project"
+                                        title="Delete project…"
+                                        aria-label={'Delete project ' + r.title}
+                                        aria-haspopup="dialog"
+                                        disabled={busy}
+                                        onClick={() => manage(r)}
+                                    >
+                                        <Trash />
+                                    </button>
+                                </div>
                             ))}
                         </FormRows>
                     )}

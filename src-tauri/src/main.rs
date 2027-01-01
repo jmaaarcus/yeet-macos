@@ -16,8 +16,45 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 mod assets;
 mod format;
+mod items;
+mod jobs;
 mod mac_symbols;
+mod output;
 mod projects;
+mod session;
+mod synctex;
+mod tree;
+mod versions;
+#[cfg(windows)]
+mod win;
+
+fn relative(path: &Path) -> String {
+    #[cfg(windows)]
+    return path.to_string_lossy().replace('\\', "/");
+    #[cfg(not(windows))]
+    path.to_string_lossy().into_owned()
+}
+
+#[cfg(unix)]
+fn identity(_: &Path, m: &fs::Metadata) -> Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Ok((m.dev(), m.ino()))
+}
+#[cfg(windows)]
+fn identity(path: &Path, _: &fs::Metadata) -> Result<(u64, u64)> {
+    win::identity(path)
+}
+
+#[cfg(windows)]
+fn attributes(m: &fs::Metadata) -> (i64, i64) {
+    use std::os::windows::fs::MetadataExt;
+    (m.last_write_time() as i64, m.len() as i64)
+}
+#[cfg(unix)]
+fn attributes(m: &fs::Metadata) -> (i64, i64) {
+    use std::os::unix::fs::MetadataExt;
+    (m.mtime(), m.mtime_nsec())
+}
 
 type Files = BTreeMap<String, String>;
 type Result<T> = std::result::Result<T, String>;
@@ -25,15 +62,17 @@ type Result<T> = std::result::Result<T, String>;
 struct Library {
     directory: PathBuf,
     originals: Files,
+    checked: BTreeMap<String, versions::Stamp>,
+    index: tree::Index,
     folder: bool,
 }
 #[derive(Default)]
 struct State {
-    library: Mutex<Library>,
+    libraries: Mutex<projects::Libraries>,
     pending: Mutex<Option<PathBuf>>,
     destination: Mutex<Option<PathBuf>>,
-    compiling: AtomicBool,
-    stop: AtomicBool,
+    maps: synctex::Maps,
+    jobs: jobs::Jobs,
 }
 fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -53,6 +92,10 @@ fn source(path: &Path) -> bool {
 fn safe(name: &str) -> bool {
     name.len() < 512
         && name.split('/').all(|n| {
+            #[cfg(windows)]
+            if !win::component(n) {
+                return false;
+            }
             !n.is_empty()
                 && !n.starts_with(['.', '-'])
                 && n.chars().all(|c| {
@@ -63,6 +106,16 @@ fn safe(name: &str) -> bool {
         })
 }
 fn collect(dir: &Path, base: &Path, paths: &mut Vec<PathBuf>, budget: &mut usize) -> Result<()> {
+    walk(dir, base, paths, budget, &mut |_| Ok(()))
+}
+fn walk(
+    dir: &Path,
+    base: &Path,
+    paths: &mut Vec<PathBuf>,
+    budget: &mut usize,
+    visit: &mut impl FnMut(&Path) -> Result<()>,
+) -> Result<()> {
+    visit(dir)?;
     for item in fs::read_dir(dir).map_err(error)? {
         let entry = item.map_err(error)?;
         if *budget == 0 {
@@ -72,7 +125,11 @@ fn collect(dir: &Path, base: &Path, paths: &mut Vec<PathBuf>, budget: &mut usize
         let kind = entry.file_type().map_err(error)?;
         let path = entry.path();
         let name = path.strip_prefix(base).map_err(error)?;
-        if !safe(&name.to_string_lossy()) {
+        #[cfg(windows)]
+        if win::reparse(&entry.metadata().map_err(error)?) {
+            continue;
+        }
+        if !safe(&relative(name)) {
             continue;
         }
         if kind.is_dir()
@@ -81,7 +138,7 @@ fn collect(dir: &Path, base: &Path, paths: &mut Vec<PathBuf>, budget: &mut usize
                 Some("node_modules" | "target" | "Evidence")
             )
         {
-            collect(&path, base, paths, budget)?;
+            walk(&path, base, paths, budget, visit)?;
         } else if kind.is_file()
             && (source(&path)
                 || projects::media(&path)
@@ -90,7 +147,7 @@ fn collect(dir: &Path, base: &Path, paths: &mut Vec<PathBuf>, budget: &mut usize
                     "csv" | "dat" | "txt" | "cfg" | "csl"
                 ))
         {
-            paths.push(name.to_owned());
+            paths.push(PathBuf::from(relative(name)));
         }
     }
     Ok(())
@@ -103,12 +160,7 @@ fn project(path: PathBuf) -> Result<(Library, Value)> {
     } else {
         absolute.parent().ok_or("Missing parent folder")?.to_owned()
     };
-    let mut paths = vec![];
-    if folder {
-        collect(&directory, &directory, &mut paths, &mut 5000)?
-    } else {
-        paths.push(absolute.strip_prefix(&directory).map_err(error)?.to_owned())
-    }
+    let (index, paths) = tree::Index::read(&absolute, folder)?;
     let mut files = Files::new();
     let mut size = 0;
     let media = paths
@@ -134,6 +186,7 @@ fn project(path: PathBuf) -> Result<(Library, Value)> {
     let result = json!({
         "project": folder,
         "media": media,
+        "inputs": paths.iter().filter(|f| !source(f) && !projects::media(f)).collect::<Vec<_>>(),
         "files": files,
         "folder": directory.file_name().unwrap_or_default().to_string_lossy(),
         "path": directory,
@@ -142,6 +195,8 @@ fn project(path: PathBuf) -> Result<(Library, Value)> {
         Library {
             directory,
             originals: files,
+            checked: BTreeMap::new(),
+            index,
             folder,
         },
         result,
@@ -209,6 +264,7 @@ fn save(lib: &mut Library, files: Files) -> Result<()> {
             return Err("The file moved. Use Save As.".into());
         }
         atomic(&target, text.as_bytes(), Some(original))?;
+        lib.index.track(&lib.directory, &name);
         lib.originals.insert(name, text);
     }
     Ok(())
@@ -218,10 +274,10 @@ async fn save_project(
     app: AppHandle,
     files: Files,
     as_name: Option<String>,
+    tab: Option<PathBuf>,
 ) -> Result<Option<Value>> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<State>();
-        let mut lib = state.library.lock().unwrap();
         if let Some(name) = as_name {
             let Some(file) = app
                 .dialog()
@@ -239,20 +295,62 @@ async fn save_project(
             if !source(&path) {
                 return Err("Choose a LaTeX file extension.".into());
             }
-            atomic(
-                &path,
-                files.get(&name).ok_or("Missing draft")?.as_bytes(),
-                None,
-            )?;
+            let mut libraries = state.libraries.lock().unwrap();
+            let destination = path.canonicalize().ok();
+            if destination
+                .as_deref()
+                .is_some_and(|target| libraries.used_by_other(target, tab.as_deref()))
+            {
+                return Err("This file is open in another project tab.".into());
+            }
+            let data = files.get(&name).ok_or("Missing draft")?.as_bytes();
+            // Save As can also point back at the original project.
+            if let Some(key) = tab.as_deref() {
+                let lib = libraries.get(key)?;
+                let previous = destination
+                    .as_deref()
+                    .and_then(|target| lib.source_text(target));
+                if let Err(reason) = atomic(&path, data, previous) {
+                    if previous.is_some() {
+                        if let Some(change) = versions::next(lib, true) {
+                            return Ok(Some(change));
+                        }
+                    }
+                    return Err(reason);
+                }
+            } else {
+                atomic(&path, data, None)?;
+            }
             let (current, result) = project(path)?;
-            *lib = current;
-            return Ok(Some(result));
+            if let Some(key) = tab {
+                libraries.remove(&key);
+            }
+            return Ok(Some(libraries.insert(current, result)));
         }
-        save(&mut lib, files)?;
+        let mut libraries = state.libraries.lock().unwrap();
+        let lib = libraries.get(tab.as_deref().ok_or("Choose a file first.")?)?;
+        // Check all open sources before writing any of them, including when a
+        // previous version prompt was cancelled or an edit raced the timer.
+        if let Some(change) = versions::next(lib, true) {
+            return Ok(Some(change));
+        }
+        if let Err(reason) = save(lib, files) {
+            if let Some(change) = versions::next(lib, true) {
+                return Ok(Some(change));
+            }
+            return Err(reason);
+        }
         Ok(Some(json!(true)))
     })
     .await
     .map_err(error)?
+}
+#[tauri::command]
+fn enable_pdf_export(
+    item: tauri::State<'_, tauri::menu::MenuItem<tauri::Wry>>,
+    enabled: bool,
+) -> Result<()> {
+    item.set_enabled(enabled).map_err(error)
 }
 #[tauri::command]
 async fn save_pdf(app: AppHandle, name: String, bytes: String) -> Result<()> {
@@ -277,23 +375,47 @@ async fn save_pdf(app: AppHandle, name: String, bytes: String) -> Result<()> {
     .map_err(error)?
 }
 #[tauri::command]
-async fn last_pdf(app: AppHandle, root: String) -> Result<Option<String>> {
+async fn last_pdf(
+    app: AppHandle,
+    tab: PathBuf,
+    root: String,
+    known: Option<String>,
+) -> Result<Option<(Option<String>, Option<u64>, Option<String>)>> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<State>();
-        let lib = state.library.lock().unwrap();
+        let mut libraries = state.libraries.lock().unwrap();
+        let lib = libraries.get(&tab)?;
         if !lib.originals.contains_key(&root) || !root.to_lowercase().ends_with(".tex") {
             return Ok(None);
         }
         let source = lib.directory.join(root);
         let file = source.with_extension("pdf");
         if !file.is_file()
-            || file.canonicalize().map_err(error)? != file
-            || file.metadata().map_err(error)?.len() > 45_000_000
+            || file.symlink_metadata().map_err(error)?.is_symlink()
+            || !file
+                .canonicalize()
+                .map_err(error)?
+                .starts_with(&lib.directory)
         {
             return Ok(None);
         }
-        let data = fs::read(file).map_err(error)?;
-        Ok(data.starts_with(b"%PDF-").then(|| STANDARD.encode(data)))
+        let stamp = output::stamp(&file);
+        if stamp.is_some() && stamp == known {
+            return Ok(Some((None, None, stamp)));
+        }
+        if file.metadata().map_err(error)?.len() > 45_000_000 {
+            return Ok(None);
+        }
+        let data = fs::read(&file).map_err(error)?;
+        if !data.starts_with(b"%PDF-") {
+            return Ok(None);
+        }
+        let map = synctex::Map::read(&lib.directory, &source, &lib.originals);
+        Ok(Some((
+            Some(STANDARD.encode(data)),
+            state.maps.register(map),
+            stamp,
+        )))
     })
     .await
     .map_err(error)?
@@ -304,8 +426,70 @@ fn format_tex(source: String) -> String {
     format::format(&source, 4)
 }
 #[tauri::command]
-fn stop_compile(state: tauri::State<'_, State>) {
-    state.stop.store(true, Ordering::Release)
+fn stop_compile(state: tauri::State<'_, State>, job_id: u64) {
+    state.jobs.stop(job_id)
+}
+
+// XeTeX can return success even when a legacy font has dropped every
+// Vietnamese tone mark. Keep the PDF, but surface the loss in Visual.
+fn vietnamese_warnings(log: &Path) -> Vec<String> {
+    use std::io::{BufRead, BufReader};
+    let Ok(file) = fs::File::open(log) else {
+        return vec![];
+    };
+    let mut missing = String::new();
+    for line in BufReader::new(file)
+        .split(b'\n')
+        .map_while(std::result::Result::ok)
+    {
+        let Some(rest) = line.strip_prefix(b"Missing character: There is no ") else {
+            continue;
+        };
+        let Some(ch) = std::str::from_utf8(rest)
+            .ok()
+            .and_then(|s| s.chars().next())
+        else {
+            continue;
+        };
+        if matches!(
+            ch,
+            'Ạ'..='ỹ' | 'Đ' | 'đ' | 'Ơ' | 'ơ' | 'Ư' | 'ư' | 'Ă' | 'ă'
+        ) && !missing.contains(ch)
+        {
+            missing.push(ch);
+            if missing.chars().count() == 12 {
+                break;
+            }
+        }
+    }
+    if missing.is_empty() {
+        return vec![];
+    }
+    vec![format!(
+        "Missing Vietnamese characters: {missing}\nTry pdfLaTeX for vietnam, vntex or T5. For fontspec, use XeLaTeX or LuaLaTeX with a font that supports Vietnamese."
+    )]
+}
+
+// With openin_any=p LuaTeX also checks the absolute paths returned by
+// kpathsea for packages and Unicode data. Permit the read-only MacTeX
+// distribution, never a path supplied by the project.
+#[cfg(target_os = "macos")]
+fn mactex_dist() -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let bin = Path::new("/Library/TeX/texbin").canonicalize().ok()?;
+    let dist = bin
+        .parent()?
+        .parent()?
+        .join("texmf-dist")
+        .canonicalize()
+        .ok()?;
+    let meta = dist.metadata().ok()?;
+    (dist.starts_with("/usr/local/texlive")
+        && dist.ends_with("texmf-dist")
+        && meta.is_dir()
+        && meta.uid() == 0
+        && meta.mode() & 0o022 == 0)
+        .then_some(dist)
 }
 
 fn build(
@@ -314,7 +498,8 @@ fn build(
     root: &str,
     engine: &str,
     stop: &AtomicBool,
-) -> Result<String> {
+) -> Result<(Vec<u8>, Vec<String>, Option<synctex::Map>)> {
+    #[cfg(unix)]
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     let mode = match engine {
@@ -362,19 +547,34 @@ fn build(
     let main = dir.join(root);
     let log = dir.join(".build-log");
     let output = fs::File::create(&log).map_err(error)?;
-    let mut child = Command::new("latexmk")
+    #[cfg(windows)]
+    let mut command = win::tex("latexmk", dir)?;
+    #[cfg(unix)]
+    let mut command = Command::new("latexmk");
+    #[cfg(unix)]
+    command
         .current_dir(main.parent().unwrap())
         .process_group(0)
         .env_clear()
         .env(
             "PATH",
             "/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
-        )
+        );
+    command
+        .current_dir(main.parent().unwrap())
         .env("HOME", dir)
         .env("TMPDIR", dir)
         .env("openin_any", "p")
         .env("openout_any", "p")
-        .env("shell_escape", "f")
+        .env("shell_escape", "f");
+    #[cfg(target_os = "macos")]
+    if engine == "lualatex" {
+        if let Some(dist) = mactex_dist() {
+            // latexmk overwrites the unqualified TEXMFOUTPUT with its aux dir.
+            command.env("TEXMFOUTPUT_lualatex", dist);
+        }
+    }
+    let mut child = command
         .args([
             "-norc",
             mode,
@@ -390,6 +590,9 @@ fn build(
         .stderr(output)
         .spawn()
         .map_err(|_| {
+            #[cfg(windows)]
+            return "Could not start latexmk. Check your TeX Live installation.".to_string();
+            #[cfg(not(windows))]
             "Install MacTeX with latexmk to compile PDFs. You can still edit and save.".to_string()
         })?;
     let start = Instant::now();
@@ -399,6 +602,9 @@ fn build(
         }
         if stop.load(Ordering::Acquire) || start.elapsed() > Duration::from_secs(120) {
             // This command owns a private process group including TeX and bibliography tools.
+            #[cfg(windows)]
+            win::stop(&mut child);
+            #[cfg(unix)]
             unsafe {
                 libc::kill(-(child.id() as i32), libc::SIGKILL);
             }
@@ -430,33 +636,84 @@ fn build(
             .take(1800)
             .collect());
     }
-    Ok(STANDARD.encode(fs::read(pdf).map_err(error)?))
+    Ok((
+        fs::read(pdf).map_err(error)?,
+        vietnamese_warnings(&main.with_extension("log")),
+        synctex::Map::read(dir, &main, files),
+    ))
 }
 #[tauri::command]
 async fn compile(
     app: AppHandle,
+    job_id: u64,
     files: Files,
     root: String,
     engine: String,
-    mounted: bool,
-) -> Result<String> {
+    tab: Option<PathBuf>,
+    dirty: bool,
+) -> Result<(
+    String,
+    Vec<String>,
+    Option<u64>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+)> {
+    let state = app.state::<State>();
+    let job = state.jobs.start(job_id, tab.clone())?;
+    // Reserve the destination before queuing CPU work. Two workers may start
+    // in a different order, even for a single window.
+    if let Some(ref key) = tab {
+        let mut libraries = state.libraries.lock().unwrap();
+        let lib = libraries.get(key)?;
+        job.target(lib.directory.join(&root).with_extension("pdf"));
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<State>();
-        if state.compiling.swap(true, Ordering::AcqRel) {
-            return Err("Already compiling.".into());
-        }
-        state.stop.store(false, Ordering::Release);
-        let empty = Library::default();
-        let library = state.library.lock().unwrap();
-        let result = build(
-            if mounted { &library } else { &empty },
-            &files,
-            &root,
-            &engine,
-            &state.stop,
-        );
-        state.compiling.store(false, Ordering::Release);
-        result
+        job.check()?;
+        // Never hold a library or job lock while latexmk runs.
+        let (library, output) = if let Some(ref key) = tab {
+            let mut libraries = state.libraries.lock().unwrap();
+            let lib = libraries.get(key)?;
+            job.check()?;
+            (
+                Library {
+                    directory: lib.directory.clone(),
+                    folder: lib.folder,
+                    ..Library::default()
+                },
+                Some(output::Output::prepare(lib, &root, dirty)),
+            )
+        } else {
+            (Library::default(), None)
+        };
+        let (bytes, warnings, map) = build(&library, &files, &root, &engine, &job.stop)?;
+        let mut libraries = state.libraries.lock().unwrap();
+        job.check()?;
+        let (saved, problem) = match output.map(|plan| plan.and_then(|p| p.write(&bytes))) {
+            Some(Ok(name)) => {
+                if let Some(key) = tab.as_deref().filter(|_| library.folder) {
+                    if let Ok(lib) = libraries.get(key) {
+                        lib.index.track(&lib.directory, &name);
+                    }
+                }
+                (Some(name), None)
+            }
+            Some(Err(e)) => (None, Some(format!("Preview only. Could not save PDF. {e}"))),
+            None => (None, None),
+        };
+        let stamp = saved
+            .as_ref()
+            .and_then(|name| output::stamp(&library.directory.join(name)));
+        drop(libraries);
+        Ok((
+            STANDARD.encode(bytes),
+            warnings,
+            state.maps.register(map),
+            saved,
+            problem,
+            stamp,
+        ))
     })
     .await
     .map_err(error)?
@@ -466,8 +723,31 @@ fn main() {
         .manage(State::default())
         .setup(|app| {
             use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+            #[cfg(windows)]
+            if let Some(path) = std::env::args_os()
+                .nth(1)
+                .map(PathBuf::from)
+                .filter(|p| p.is_dir() || (p.is_file() && source(p)))
+            {
+                *app.state::<State>().pending.lock().unwrap() = Some(path);
+            }
             let menu = Menu::default(app.handle())?;
             let items = menu.items()?;
+            #[cfg(target_os = "macos")]
+            if let Some(application) = items.first().and_then(|item| item.as_submenu()) {
+                // The native Quit item sends terminate: before the webview can
+                // finish saving. Route it through the normal window close request.
+                if let Some(last) = application.items()?.len().checked_sub(1) {
+                    application.remove_at(last)?;
+                    application.append(&MenuItem::with_id(
+                        app,
+                        "yeet.quit",
+                        "Quit Yeet",
+                        true,
+                        Some("CmdOrCtrl+Q"),
+                    )?)?;
+                }
+            }
             if let Some(name) = items.first().and_then(|m| m.as_submenu()) {
                 name.insert(
                     &MenuItem::with_id(
@@ -490,7 +770,31 @@ fn main() {
                     2,
                 )?;
             }
-            if let Some(file) = items.get(1).and_then(|m| m.as_submenu()) {
+            let file_index = usize::from(cfg!(target_os = "macos"));
+            if let Some(file) = items.get(file_index).and_then(|m| m.as_submenu()) {
+                // Give Cmd-W to the active tab. The window close button still
+                // checks every open draft before leaving the app.
+                file.remove_at(0)?;
+                #[cfg(windows)]
+                {
+                    // Route Quit through the same pending-draft check as window close.
+                    file.remove_at(0)?;
+                    file.append(&PredefinedMenuItem::separator(app)?)?;
+                    file.append(&MenuItem::with_id(
+                        app,
+                        "yeet.quit",
+                        "Exit",
+                        true,
+                        None::<&str>,
+                    )?)?;
+                }
+                file.append(&MenuItem::with_id(
+                    app,
+                    "yeet.close",
+                    "Close Tab",
+                    true,
+                    Some("CmdOrCtrl+W"),
+                )?)?;
                 for (pos, (id, title, key)) in [
                     ("new", "New Project…", "CmdOrCtrl+N"),
                     ("file", "Open File…", "CmdOrCtrl+O"),
@@ -506,13 +810,21 @@ fn main() {
                         pos,
                     )?;
                 }
-                file.insert(&PredefinedMenuItem::separator(app)?, 5)?;
+                let export =
+                    MenuItem::with_id(app, "yeet.exportPdf", "Export PDF…", false, None::<&str>)?;
+                file.insert(&export, 5)?;
+                app.manage(export);
+                file.insert(&PredefinedMenuItem::separator(app)?, 6)?;
             }
             app.set_menu(menu)?;
             Ok(())
         })
         .on_menu_event(|app, event| {
-            if let Some(action) = event.id().as_ref().strip_prefix("yeet.") {
+            if event.id().as_ref() == "yeet.quit" {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.close();
+                }
+            } else if let Some(action) = event.id().as_ref().strip_prefix("yeet.") {
                 let _ = app.emit("yeet-menu", action.to_owned());
             }
         })
@@ -522,16 +834,28 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             mac_symbols::studio_symbols,
             open_project,
+            session::save_session,
+            session::restore_session,
             projects::recent_projects,
+            projects::delete_project,
+            tree::sync_tree,
             projects::pick_destination,
             projects::clear_destination,
             projects::create_project,
             projects::create_item,
+            items::change_items,
+            items::save_references,
+            projects::close_project,
             projects::read_media,
+            versions::disk_change,
+            versions::review_version,
             save_project,
+            enable_pdf_export,
             save_pdf,
             format_tex,
             last_pdf,
+            synctex::source_at,
+            synctex::pdf_at,
             compile,
             stop_compile
         ])
@@ -606,7 +930,7 @@ mod tests {
         )
         .unwrap();
         let (lib, _) = project(dir.to_owned()).unwrap();
-        let pdf = build(
+        let (pdf, _, _) = build(
             &lib,
             &lib.originals,
             "main.tex",
@@ -614,9 +938,15 @@ mod tests {
             &AtomicBool::new(false),
         )
         .unwrap();
-        assert!(STANDARD.decode(pdf).unwrap().starts_with(b"%PDF-"));
+        assert!(pdf.starts_with(b"%PDF-"));
         assert_eq!(fs::metadata(&raw).unwrap().len(), 197_303_085);
         assert!(!dir.join("main.pdf").exists());
+        output::Output::prepare(&lib, "main.tex", false)
+            .unwrap()
+            .write(&pdf)
+            .unwrap();
+        assert_eq!(fs::read(dir.join("main.pdf")).unwrap(), pdf);
+        assert!(!dir.join("chapter.pdf").exists());
     }
     #[test]
     #[ignore = "requires MacTeX"]
@@ -628,7 +958,7 @@ mod tests {
             ),
             ("chapter.tex".into(), "Hello!".into()),
         ]);
-        let bytes = build(
+        let (bytes, _, _) = build(
             &Library::default(),
             &files,
             "main.tex",
@@ -636,6 +966,50 @@ mod tests {
             &AtomicBool::new(false),
         )
         .unwrap();
-        assert!(STANDARD.decode(bytes).unwrap().starts_with(b"%PDF-"));
+        assert!(bytes.starts_with(b"%PDF-"));
+    }
+
+    #[test]
+    #[ignore = "requires MacTeX"]
+    fn lualatex_loads_unicode_fonts() {
+        let files = Files::from([(
+            "main.tex".into(),
+            r"\documentclass{article}\usepackage{fontspec}\begin{document}Cửa 1, bạn chọn\end{document}".into(),
+        )]);
+        let (pdf, warnings, _) = build(
+            &Library::default(),
+            &files,
+            "main.tex",
+            "lualatex",
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires MacTeX"]
+    fn vietnamese_pdf_and_missing_glyphs() {
+        let files = Files::from([(
+            "main.tex".into(),
+            r"\documentclass{article}\usepackage[utf8]{vietnam}\begin{document}Cửa 1, bạn chọn\end{document}".into(),
+        )]);
+        for engine in ["pdflatex", "xelatex"] {
+            let (pdf, warnings, _) = build(
+                &Library::default(),
+                &files,
+                "main.tex",
+                engine,
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            assert!(pdf.starts_with(b"%PDF-"));
+            if engine == "pdflatex" {
+                assert!(warnings.is_empty());
+            } else {
+                assert!(warnings.iter().any(|warning| warning.contains('ử')));
+            }
+        }
     }
 }

@@ -1,5 +1,18 @@
-import { Minus, Plus } from './Icons';
+import { Minus, Plus, X } from './Icons';
 import { IconButton } from './MacControls';
+
+export function PreviewName({ file, close }: { file: string; close: (() => void) | null }) {
+    return (
+        <div className="opened-file">
+            <span className="truncate" title={file}>{file.split('/').at(-1)}</span>
+            {close && (
+                <IconButton label="Close preview" onClick={close}>
+                    <X />
+                </IconButton>
+            )}
+        </div>
+    );
+}
 
 type Props = {
     page: { current: number; count: number } | null;

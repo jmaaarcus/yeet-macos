@@ -8,11 +8,26 @@ A free LaTeX editor for Mac. Write on the left and inspect a PDF or figure on th
 
 - Requires macOS 13 or later on Apple silicon or Intel.
 - Drag Yeet into Applications. No account or subscription is needed.
-- Install MacTeX for PDF compilation. Yeet uses `latexmk` with XeLaTeX. You can edit, save and browse files without a TeX installation.
-- Choose Compile or press ⌘ Return. Yeet builds in a temporary directory with shell escape disabled. Projects that depend on custom build scripts may require a separate build.
+- Install MacTeX for PDF compilation. You can edit, save and browse files without a TeX installation.
+- Type a command prefix such as `\fra` for LaTeX suggestions. Choose with ↑ or ↓ and press Tab or Return to accept, or Escape to dismiss.
+- Typing `\dfrac` inserts `\dfrac{}{}` with the cursor in the numerator. Tab moves to the denominator and then outside the fraction. Shift-Tab moves back.
+- Yeet checks the text around the cursor before pairing delimiters. Typing `{` before an unmatched `}` reuses it. Typing `$` after `$a` closes the formula. Typing `\left(` supplies a matching `\right)` when needed.
+- Type `\begin` to browse environments. Type `pm` and press Return to open a `pmatrix` block, or press Tab to complete the name first. Return also pairs custom environment names with a matching `\end`.
+- Open another project from Home or the File menu to add a tab. Switch projects with Control-Tab or Control-Shift-Tab. Each tab keeps its own draft, undo history and preview. Press ⌘ W to close the current tab. Quitting and reopening Yeet restores the remaining project folders and individual files in order, with the same tab selected. Home hides the tab bar. Opening a recent project or pressing Control-Tab brings your tabs back.
+- The menu to the left of Compile starts on Auto for every new project. Auto detects the engine from the document, including its local classes and packages. Choose pdfLaTeX, XeLaTeX or LuaLaTeX to override it for all files in this folder. Yeet remembers this choice locally when you reopen the project.
+- For Vietnamese text, Yeet can supply T5 encoding to pdfLaTeX and compose combining accents in the temporary build. These adjustments leave the source files untouched.
+- Choose Compile or press ⌘ Return. Compile other documents in this folder or another tab while a build runs. Stop affects only the current document. Yeet builds in a temporary directory with shell escape disabled. Projects that depend on custom build scripts may require a separate build.
 - Yeet uses private copy-on-write clones for project assets when the volume supports them. On other volumes, it makes temporary copies and checks available disk space. Large data files can stay alongside a manuscript.
-- Open Files to browse source, PDFs and images. Outline navigates document sections. Compiling switches the preview back to the new PDF.
-- Yeet checks for updates daily. You can also check in Settings and restart when ready.
+- A blue dot marks unsaved edits beside the file and on its project tab. Home removes entries for deleted project folders automatically. To manage a project, use its trash icon. Remove from Recents leaves the folder alone. Move to Trash moves the whole folder, including files hidden in Yeet. Save the project first.
+- Files refreshes on focus and checks for Finder changes while the project is visible. When a file disappears, unsaved edits open as separate drafts. Renamed sources keep their edits when macOS preserves the file identity.
+- Each project remembers the source file, any PDF or image opened in Visual, expanded and collapsed folders, and the scroll position in Files. These return when you switch tabs or reopen Yeet.
+- Each source remembers its caret, selection and scroll position. PDF previews remember zoom and the exact reading position within a page. Opening the same PDF from Files or from its TeX source shares that position.
+- Double-click a file or folder in Files to rename it or choose another destination in Folder. Use ⌘-click to toggle items, Shift-click to select a range and ⌘Delete to move the selection to Trash. Save any affected drafts first.
+- On moves within an open project, Yeet updates literal paths in commands such as \input, \include, \includegraphics, \graphicspath, \import and \addbibresource. Changes from Finder are applied when the project refreshes. The editor and the saved source are updated separately so unrelated draft edits stay unsaved. Check paths built from macros and ambiguous filenames manually.
+- Opening a TeX source shows the matching PDF in Visual. A chapter without its own PDF uses its parent document. Opening a PDF or image directly leaves the editor on the current source. Compile returns Visual to the new PDF and saves it next to the compiled TeX file. Included chapters use their parent document’s PDF. A failed build leaves the previous PDF intact. Use File → Export PDF… to save a copy of the compiled PDF.
+- Click a source line to find its place in Visual, or click the compiled PDF to reveal the source. Yeet uses SyncTeX when available. For saved PDFs without a map, it tries to match nearby words. Compile again for reliable navigation in formulas and figures.
+- If another app edits an open source, compare the two versions in Yeet. Use Disk loads the external changes for that file. Keep Yeet keeps your draft unsaved until you choose Save. Cancel leaves both versions untouched and asks again on Save or after another external change.
+- In Settings, choose Light, Dark, or System to follow the macOS appearance. Yeet checks for updates daily. You can also check in Settings and restart when ready.
 
 ## Development
 

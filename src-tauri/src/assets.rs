@@ -2,7 +2,6 @@ use super::{error, Result};
 use std::{
     fs::{File, OpenOptions},
     io::{Read, Write},
-    os::unix::{fs::OpenOptionsExt, io::AsRawFd},
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -13,6 +12,23 @@ pub(super) fn stage(origin: &Path, dest: &Path, stop: &AtomicBool) -> Result<()>
     if stop.load(Ordering::Acquire) {
         return Err("Compilation stopped.".into());
     }
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        let f = OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(origin)
+            .map_err(error)?;
+        if crate::win::reparse(&f.metadata().map_err(error)?) {
+            return Err("Expected a regular project file.".into());
+        }
+        f
+    };
+    #[cfg(unix)]
+    use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
+    #[cfg(unix)]
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -37,14 +53,20 @@ pub(super) fn stage(origin: &Path, dest: &Path, stop: &AtomicBool) -> Result<()>
 
 fn copy_to_temp(mut file: File, dest: &Path, length: u64, stop: &AtomicBool) -> Result<()> {
     let mut out = File::create_new(dest).map_err(error)?;
-    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // fstatvfs initializes the structure on success. Check the temporary
-    // volume, which may differ from the one holding the selected folder.
-    if unsafe { libc::fstatvfs(out.as_raw_fd(), stats.as_mut_ptr()) } != 0 {
-        return Err(error(std::io::Error::last_os_error()));
-    }
-    let stats = unsafe { stats.assume_init() };
-    let available = u64::from(stats.f_bavail).saturating_mul(stats.f_frsize);
+    #[cfg(windows)]
+    let available = crate::win::free_space(dest.parent().ok_or("Missing directory")?)?;
+    #[cfg(unix)]
+    let available = {
+        use std::os::unix::io::AsRawFd;
+        let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+        // fstatvfs initializes the structure on success. Check the temporary
+        // volume, which may differ from the one holding the selected folder.
+        if unsafe { libc::fstatvfs(out.as_raw_fd(), stats.as_mut_ptr()) } != 0 {
+            return Err(error(std::io::Error::last_os_error()));
+        }
+        let stats = unsafe { stats.assume_init() };
+        u64::from(stats.f_bavail).saturating_mul(stats.f_frsize)
+    };
     if length > available.saturating_sub(256 * 1024 * 1024) {
         return Err("Not enough temporary disk space. Free some space and compile again.".into());
     }
@@ -65,7 +87,7 @@ fn copy_to_temp(mut file: File, dest: &Path, length: u64, stop: &AtomicBool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::symlink};
+    use std::fs;
 
     #[test]
     fn staged_inputs_are_private_and_cancellable() {
@@ -78,10 +100,14 @@ mod tests {
         assert_eq!(fs::read(&staged).unwrap(), b"original");
         fs::write(&staged, "changed").unwrap();
         assert_eq!(fs::read(&original).unwrap(), b"original");
-        let link = tmp.path().join("link.csv");
-        symlink(&original, &link).unwrap();
+
         let other = tmp.path().join("other.csv");
-        assert!(stage(&link, &other, &stop).is_err());
+        #[cfg(unix)]
+        {
+            let link = tmp.path().join("link.csv");
+            std::os::unix::fs::symlink(&original, &link).unwrap();
+            assert!(stage(&link, &other, &stop).is_err());
+        }
         stop.store(true, Ordering::Release);
         assert_eq!(
             stage(&original, &other, &stop).unwrap_err(),

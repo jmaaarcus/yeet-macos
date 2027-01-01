@@ -713,7 +713,6 @@ footer svg {
 }
 .folder-head span,
 .filetree .filename span,
-.output span,
 .recent-name > * {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -735,9 +734,14 @@ footer svg {
 .filetree .filename[aria-pressed='true'] svg {
     color: var(--ink);
 }
-.filetree small {
+.filetree .filename > span {
+    min-width: 0;
+}
+.filetree .filename > small {
+    flex: none;
     margin-left: auto;
-    width: 11px;
+    white-space: nowrap;
+    text-align: right;
     color: var(--ink);
 }
 .filetree .filename.directory {
@@ -804,12 +808,6 @@ footer svg {
 .pdf-tools .percent {
     min-width: 45px;
 }
-.pdf-tools .output {
-    justify-content: start;
-    flex-shrink: 1;
-    overflow: hidden;
-    color: var(--fg);
-}
 .pagination {
     display: flex;
     gap: 6px;
@@ -830,7 +828,6 @@ footer svg {
     -webkit-appearance: none;
 }
 @container preview (max-width:410px) {
-    .pdf-tools .output,
     .pdf-tools i {
         display: none;
     }
@@ -930,7 +927,7 @@ footer button:first-child {
         width: min(360px, 92vw);
         box-shadow: 4px 0 24px #0002;
     }
-    .work {
+    .work:not(.yeet-work) {
         grid-template-columns: minmax(0, 1fr) !important;
     }
     .work > [role='separator'] {
@@ -1150,17 +1147,13 @@ footer button:first-child {
 .visual-dock .pdf-tools {
     height: auto;
     border: 0;
-    padding: 0 0 0 10px;
+    padding: 0;
     background: transparent;
-    border-left: 1px solid var(--line);
     font-size: 11px;
     gap: 1px;
 }
 .visual-dock .pdf-tools button {
     padding: 3px 4px;
-}
-.visual-dock .pdf-tools .output {
-    max-width: 122px;
 }
 .visual-dock .pagination input[type='number']:not(.monaco-editor *) {
     padding-block: 1px;
@@ -1178,16 +1171,6 @@ footer > button:not(:first-child) {
 }
 .home {
     background: var(--sub);
-}
-.home header {
-    display: flex;
-    position: relative;
-}
-.home header strong {
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
-    font-weight: 600;
 }
 .home-content {
     max-width: 715px;
@@ -1208,8 +1191,7 @@ footer > button:not(:first-child) {
     background: var(--paper);
     border: 1px solid var(--line);
 }
-/* Project rows share a surface and a separator. Emphasize the label and
-   disclosure arrow instead of painting a second background inside the group. */
+/* Project rows share one background and a separator. */
 .home-content .home-actions button:not(.primary):hover:not(:disabled),
 .home-content .home-actions button:not(.primary):focus-visible {
     background: var(--paper);
@@ -1219,17 +1201,10 @@ footer > button:not(:first-child) {
     filter: none;
     background: color-mix(in srgb, var(--fill) 93%, var(--paper));
 }
-.home-content .form-rows > button.project:is(:hover, :active, :focus-visible):not(:disabled) {
+.home-content .form-rows .recent-project > button.project:is(:hover, :active, :focus-visible):not(:disabled) {
     background: transparent;
     color: var(--ink);
     filter: none;
-}
-.home-content .project > svg:last-child {
-    color: var(--muted);
-    transition: color 120ms ease-out;
-}
-.home-content .project:is(:hover, :focus-visible):not(:disabled) > svg:last-child {
-    color: var(--ink);
 }
 .home-content > h4 {
     margin: 28px var(--row-inset) var(--gap);
@@ -1247,17 +1222,11 @@ footer > button:not(:first-child) {
     color: var(--ink);
 }
 @media (max-width: 1160px) {
-    .visual-dock .output span {
-        display: none;
-    }
     footer > button:first-child {
         max-width: 17vw;
     }
 }
 @media (max-width: 1040px) {
-    .visual-dock .output {
-        display: none;
-    }
     .visual-dock i {
         margin: 0 2px;
     }

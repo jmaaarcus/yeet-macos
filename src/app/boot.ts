@@ -11,4 +11,4 @@ window.addEventListener('error', (event) =>
     explain(event.error ?? event.message),
 );
 window.addEventListener('unhandledrejection', (event) => explain(event.reason));
-void import('./main').catch(explain);
+void import('./start').catch(explain);

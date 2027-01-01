@@ -1,5 +1,13 @@
+import { shortcut } from '../app/platform';
 import type { ReactNode } from 'react';
 
+import {
+    compilerChoices,
+    compilerNames,
+    type CompilerChoice,
+    type Engine,
+} from './compilation';
+import { Picker } from './Picker';
 import {
     ArrowLeft,
     Columns,
@@ -17,7 +25,6 @@ import {
 export const views = ['Editor', 'Split', 'Visual'] as const;
 export type Layout = (typeof views)[number];
 type Props = {
-    title: string;
     canFormat: boolean;
     canCompile?: boolean;
     compiling: boolean;
@@ -35,14 +42,17 @@ type Props = {
     showingProject?: boolean;
     toggleProject?: () => void;
     compileFile: string;
+    compiler: CompilerChoice;
+    automatic: Engine;
+    chooseCompiler: (choice: CompilerChoice) => void;
     layout: Layout;
     setLayout: (layout: Layout) => void;
     children?: ReactNode;
 };
 export function LatexBar(p: Props) {
     return (
-        <header className="projectbar" data-tauri-drag-region="">
-            <div className="project-actions" data-tauri-drag-region="">
+        <header className="projectbar">
+            <div className="project-actions">
                 <button title="Back to Home" onClick={p.home}>
                     <ArrowLeft />
                 </button>
@@ -64,31 +74,24 @@ export function LatexBar(p: Props) {
                     </button>
                 )}
                 <button
-                    title="Find and replace (⌘F)"
+                    title={shortcut('Find and replace (⌘F)')}
                     aria-pressed={!!p.finding}
                     onClick={p.search}
                 >
                     <MagnifyingGlass />
                 </button>
                 <i />
-                <button title="Undo (⌘Z)" disabled={!p.undo} onClick={p.undo}>
+                <button title={shortcut('Undo (⌘Z)')} disabled={!p.undo} onClick={p.undo}>
                     <UndoArrow />
                 </button>
-                <button title="Redo (⇧⌘Z)" disabled={!p.redo} onClick={p.redo}>
+                <button title={shortcut('Redo (⇧⌘Z)')} disabled={!p.redo} onClick={p.redo}>
                     <RedoArrow />
                 </button>
             </div>
-            <span
-                className="workspace-title truncate"
-                data-tauri-drag-region=""
-                title={p.title}
-            >
-                {p.title}
-            </span>
-            <div className="project-tools" data-tauri-drag-region="">
+            <div className="project-tools">
                 {!p.writing && (
                     <button
-                        title="Format LaTeX (⇧⌥F)"
+                        title={shortcut('Format LaTeX (⇧⌥F)')}
                         aria-label="Format LaTeX"
                         disabled={!p.canFormat}
                         onClick={p.format}
@@ -96,6 +99,21 @@ export function LatexBar(p: Props) {
                         <FormatCode />
                     </button>
                 )}
+                <div className="engine-picker">
+                    <Picker
+                        composer
+                        label="LaTeX compiler"
+                        options={compilerChoices}
+                        value={p.compiler}
+                        display={(value) =>
+                            value === 'auto'
+                                ? 'Auto · ' + compilerNames[p.automatic]
+                                : compilerNames[value as Engine]
+                        }
+                        choose={p.chooseCompiler}
+                        disabled={p.compiling || p.canCompile === false}
+                    />
+                </div>
                 <button
                     className="compile-action"
                     disabled={!p.compiling && p.canCompile === false}
@@ -103,7 +121,7 @@ export function LatexBar(p: Props) {
                     title={
                         p.compiling
                             ? 'Stop compilation'
-                            : 'Compile (⌘Enter) · ' + p.compileFile
+                            : shortcut('Compile (⌘Enter) · ') + p.compileFile
                     }
                     onClick={p.compiling ? p.stop : p.compile}
                 >

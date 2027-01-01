@@ -1,3 +1,4 @@
+import { shortcut } from '../app/platform';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { editor as Monaco } from 'monaco-editor';
@@ -248,7 +249,7 @@ export function FindBar({ editor, text, start, close, plain }: Props) {
             <div className="search-line">
                 <button
                     aria-expanded={expanded}
-                    title={expanded ? 'Hide replace' : 'Show replace (⌥⌘F)'}
+                    title={expanded ? 'Hide replace' : shortcut('Show replace (⌥⌘F)')}
                     onClick={() => {
                         if (options.current) options.current.open = false;
                         expand(!expanded);
@@ -306,7 +307,7 @@ export function FindBar({ editor, text, start, close, plain }: Props) {
                 </div>
                 <button
                     disabled={!active}
-                    title="Previous (⇧Enter)"
+                    title={shortcut('Previous (⇧Enter)')}
                     onClick={() => next(-1)}
                 >
                     <ArrowUp />

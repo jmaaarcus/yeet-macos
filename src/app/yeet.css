@@ -1,6 +1,82 @@
+.yeet .home-heading .row { gap: 2px; }
+.yeet .home-heading .icon-button {
+    width: 40px;
+    height: 40px;
+    border-radius: var(--toolbar-radius);
+}
+.yeet .home-heading .icon-button svg { width: 18px; height: 18px; }
+
+/* Match the Mac notebook strip. Keep the tab width and the close target
+   unchanged when a file becomes dirty or the pointer crosses a tab. */
+.project-strip {
+    display: flex;
+    flex: none;
+    height: 40px;
+    padding: 3px 6px;
+    gap: 3px;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    scrollbar-width: none;
+    scroll-padding-inline: 6px;
+    background: var(--sub);
+    box-shadow: inset 0 -1px var(--line);
+}
+.project-strip::-webkit-scrollbar { display: none; }
+.project-tab {
+    flex: 1 0 123px;
+    min-width: 123px;
+    position: relative;
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--fg) 6%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 3%, transparent);
+}
+.project-tab[data-selected=true] {
+    background: var(--paper);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 13%, transparent);
+}
+.project-tab button[role=tab] {
+    width: 100%;
+    height: 34px;
+    padding: 0 31px;
+    border-radius: inherit;
+    font: 500 var(--body)/1.3 var(--ui-font);
+    outline-offset: -2px;
+    background: transparent;
+}
+.project-tab .open-indicator { position: absolute; left: 13px; }
+.project-tab .close-project {
+    position: absolute;
+    inset: 1px 2px 1px auto;
+    width: 28px;
+    height: 32px;
+    padding: 0;
+    border-radius: var(--radius);
+    outline-offset: -2px;
+    background: transparent;
+}
+.project-tab .close-project svg { width: 11px; height: 11px; }
+.project-tab .close-project:hover:not(:disabled) { color: var(--ink); }
 .yeet header.projectbar {
-    --wing: calc(5 * var(--tool-side) + 94px);
-    align-items: center;
+    --engine-width: 144px;
+}
+.project-tools .engine-picker { flex: none; display: flex; }
+.project-tools .engine-picker .picker-value {
+    width: var(--engine-width);
+    height: var(--inline);
+    padding: 0 8px;
+    gap: 5px;
+    border-radius: var(--radius);
+    font: 500 var(--body)/1.3 var(--ui-font);
+    white-space: nowrap;
+}
+.engine-picker .picker-value[aria-expanded=true] { background: var(--hover); }
+.engine-picker .picker-value svg { width: 10px; height: 13px; }
+.engine-picker .picker-menu { width: 184px; padding: 6px; border-radius: 17px; }
+.engine-picker .picker-menu svg, .engine-picker .picker-menu i:empty {
+    width: 13px;
+    height: 13px;
+    margin: 0;
+    background: none;
 }
 .yeet .outline p {
     color: var(--muted);
@@ -21,6 +97,31 @@
 }
 .yeet .monaco-editor * {
     letter-spacing: normal;
+}
+.yeet .monaco-editor .yeet-commands {
+    z-index: 20;
+    padding: 4px;
+    width: max-content;
+    min-width: 152px;
+    max-height: 166px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--paper);
+    color: var(--fg);
+    box-shadow: 0 4px 14px rgb(0 0 0 / 12%);
+    font: 500 var(--body)/26px var(--ui-font);
+    user-select: none;
+}
+.yeet-commands [role='option'] {
+    padding: 0 10px;
+    border-radius: 8px;
+    cursor: pointer;
+}
+.yeet-commands [aria-selected='true'] {
+    background: var(--tint);
+    color: var(--ink);
 }
 .yeet .work [role='separator'] {
     z-index: 3;
@@ -53,53 +154,98 @@
     background: var(--ink);
     flex: none;
 }
+.yeet .filetree .filename:not(.directory) {
+    position: relative;
+    padding-right: 21px;
+}
+.yeet .filetree .open-indicator { position: absolute; right: 9px; }
 .yeet .filetree button[aria-current=page] svg,
 .yeet .filetree button[data-preview=true] svg { color:var(--ink); }
 .yeet footer > button:first-child { flex:none; min-width:78px; justify-content:flex-start; }
 .yeet footer > button.file-info { min-width:44px; max-width:21vw; flex-shrink:1; }
-.yeet .visual-dock { width: min(45vw, 416px); }
 .yeet .visual-dock .pdf-tools {
     display: grid;
-    grid-template-columns: minmax(0,1fr) 95px 10px 28px 52px 28px;
+    grid-template-columns: 95px 10px 28px 52px 28px;
     font: 400 var(--caption)/1.3 var(--ui-font);
     height: 28px;
 }
-.yeet .pdf-tools > .spacer { display:none; }
-.yeet .visual-dock .output,
-.yeet .visual-dock .opened-file {
-    min-width:0;
-    max-width:none;
+.yeet footer .opened-file {
     display:flex;
     align-items:center;
     gap:4px;
+    min-width:0;
+    max-width:25vw;
     color:var(--muted);
 }
-.yeet .visual-dock .output span, .yeet .opened-file span {
-    display:block;
-    white-space:nowrap;
-    overflow:hidden;
-    text-overflow:ellipsis;
-    min-width:0;
-}
-.yeet .visual-dock .opened-file { padding-left:4px; }
-.yeet .visual-dock .opened-file svg { width:13px; height:13px; }
-.yeet .pagination { grid-column:2; font-variant-numeric:tabular-nums; }
+.yeet .opened-file button { flex:none; padding-inline:4px; }
+.yeet .opened-file svg { width:13px; height:13px; }
+.yeet .pagination { font-variant-numeric:tabular-nums; }
 .yeet .pdf-tools .pagination input[type=number] {
     height:24px;
     background:var(--paper);
     border-radius:var(--radius);
 }
+.yeet .settings-rows button.picker-value {
+    padding-inline: 3px 0;
+    font: 500 var(--body)/1.35 var(--ui-font);
+}
+.yeet .settings-rows .picker-value svg { width: 12px; height: 14px; }
+.yeet .settings-rows .picker-menu { width: 156px; }
+.yeet .settings-rows .picker-menu button { margin: 0; }
+.yeet .settings-rows .update-row .settings-action { width: auto; flex: none; }
 .yeet .update-progress {
-    display:block;
-    min-height:2.7em;
     font:400 var(--caption)/1.35 var(--ui-font);
     color:var(--muted);
-    text-align:center;
+    text-align: right;
 }
-.yeet .settings-rows .detail-link { font:500 var(--body)/1.35 var(--ui-font); }
 @media (max-width: 960px) {
     .yeet footer { gap:4px; padding-inline:6px; }
     .yeet footer > button.file-info { max-width:17vw; }
-    .yeet .visual-dock { width: min(43vw,358px); }
     .yeet footer:has(.visual-dock:not([hidden])):has(button.update-ready) .word-total { display:none; }
 }
+
+.file-versions p { margin: 0; }
+.file-versions .version-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--gap);
+}
+.file-versions .version-pair section {
+    border-radius: var(--group-radius);
+    background: var(--paper);
+    padding: var(--gutter);
+    min-width: 0;
+}
+.file-versions .version-pair pre {
+    margin: 6px 0 0;
+    font: var(--caption)/1.4 var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    height: 5.6em;
+    overflow: auto;
+    user-select: text;
+}
+.file-versions .version-note { color: var(--muted); }
+.file-versions .form-actions button:not(.primary, .cancel) { background: var(--paper); }
+.file-versions .form-actions button:not(.primary, .cancel):hover { background: var(--hover); }
+.yeet .filetree { user-select: none; -webkit-user-select: none; }
+.yeet .tree-delete { margin: 4px 0 14px; overflow-wrap: anywhere; }
+.yeet .tree-delete p { margin: 0 0 8px; }
+.yeet .tree-delete p + p { color: var(--muted); }
+.yeet .no-source { padding: 24px; text-align: center; color: var(--muted); }
+@container (max-width: 180px) {
+    .yeet .sidebar :is(.files-panel, .outline) { --sidebar-inset: 7px; }
+}
+
+@container (max-width: 150px) {
+    .yeet .sidebar .folder-head { gap: 1px; }
+    .yeet .sidebar .folder-head > button:first-child svg { display: none; }
+    .yeet .sidebar .filename.directory { gap: 3px; padding-right: 5px; }
+    .yeet .sidebar .project-tabs button[role='tab'] { padding-inline: 1px; }
+}
+
+.yeet .recent-project { display: flex; align-items: center; gap: 4px; }
+.yeet .recent-project .project { min-width: 0; flex: 1; }
+.yeet .delete-project { width: 30px; height: 30px; padding: 0; color: var(--muted); }
+.yeet .delete-project:is(:hover, :focus-visible):not(:disabled) { background: transparent; color: var(--red); }
+.yeet .delete-project svg { width: 16px; height: 16px; }
