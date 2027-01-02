@@ -11,11 +11,11 @@ export const languageConfiguration: languages.LanguageConfiguration = {
         ['[', ']'],
         ['(', ')'],
     ],
+    // Yeet owns $ and $$ pairing, including marked text from input methods.
     autoClosingPairs: [
         { open: '{', close: '}' },
         { open: '[', close: ']' },
         { open: '(', close: ')' },
-        { open: '$', close: '$' },
     ],
     surroundingPairs: [
         { open: '{', close: '}' },

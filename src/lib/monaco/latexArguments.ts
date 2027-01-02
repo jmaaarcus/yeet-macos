@@ -83,5 +83,10 @@ export function argumentStops(ed: Monaco.editor.IStandaloneCodeEditor, api: type
         return true;
     }
 
-    return { start, moved, handle, reset };
+    function atEnd() {
+        const position = ed.getPosition();
+        return !!position && !!stack.at(-1)?.getRanges().some(r => position.equals(r.getEndPosition()));
+    }
+
+    return { start, moved, handle, reset, atEnd, fresh: () => !!fresh };
 }

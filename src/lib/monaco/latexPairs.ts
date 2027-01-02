@@ -21,14 +21,17 @@ type Fence = { end: string; depth: number };
 type State = { depth: Map<string, number>; fences: Fence[]; math: number; raw: string };
 function advance(state: State, code: string, seek = '') {
     let spare = 0;
+    let secondDollar = -1;
     for (const match of code.matchAll(tokens)) {
         const token = match[1] ? '\\' + match[1] : match[0];
         if (token === '$') {
-            // 1 = single math, 2 = display math, 3 = first closing $ of $$.
-            if (state.math === 0) state.math = code[match.index! + 1] === '$' ? 2 : 1;
-            else if (state.math === 2) {
-                if (code[match.index! - 1] !== '$') state.math = 3;
-            } else state.math = 0;
+            // Consume each opening $$ as a unit. State 3 is the gap between
+            // two closing dollars when the cursor moves over them one by one.
+            if (match.index === secondDollar) continue;
+            if (state.math === 0) {
+                state.math = code[match.index + 1] === '$' ? 2 : 1;
+                if (state.math === 2) secondDollar = match.index + 1;
+            } else state.math = state.math === 2 ? 3 : 0;
             continue;
         }
         if (match[1] === 'left') {
@@ -45,7 +48,10 @@ function advance(state: State, code: string, seek = '') {
     return spare;
 }
 
-type Change = { text: string; move: number; replace?: number; back?: number };
+type Change = {
+    text: string; move: number; replace?: number; back?: number;
+    extraDollar?: { line: number; column: number };
+};
 const insert = (text: string, end = ''): Change => ({ text: text + end, move: text.length });
 const skip = (move: number): Change => ({ text: '', move });
 const fresh = (): State => ({ depth: new Map(), fences: [], math: 0, raw: '' });
@@ -98,6 +104,71 @@ export class LatexPairs {
         return available + Math.max(0, this.tail.excess - (state.depth.get(kind) ?? 0));
     }
 
+    private dollar(source: Source, line: number, state: State, code: string, after: string) {
+        advance(state, code);
+        if (state.math === 2) {
+            if (after.startsWith('$$')) return skip(1);
+            return after.startsWith('$') ? insert('$') : insert('$', '$');
+        }
+        const promote = state.math === 1 && code.endsWith('$');
+        if (state.math && !promote) return after.startsWith('$') ? skip(1) : insert('$');
+
+        // Walk from the end so balanced formulas after the cursor cancel
+        // before we decide whether a single or double closer is still free.
+        const runs: { line: number; column: number; count: number }[] = [];
+        let raw = '';
+        for (let n = line; n <= source.getLineCount(); n++) {
+            const text = n === line ? after : source.getLineContent(n);
+            if (n !== line && !text.trim()) break;
+            const next = scan(text, raw, true);
+            raw = next.raw;
+            for (const match of next.code.matchAll(/\$+/g)) {
+                const column = (n === line ? code.length : 0) + match.index + 1;
+                runs.push({ line: n, column, count: match[0].length });
+            }
+        }
+        let available = 0;
+        let closer;
+        for (const run of runs.reverse()) {
+            let left = run.count;
+            while (left) {
+                if (available) {
+                    const consumed = Math.min(left, available);
+                    left -= consumed;
+                    available -= consumed;
+                } else {
+                    available = Math.min(2, left);
+                    left -= available;
+                    closer = { line: run.line, column: run.column + left };
+                }
+            }
+        }
+        if (promote && available === 1 && closer) {
+            if (closer.line === line && closer.column === code.length + 1) return insert('$', '$');
+            return { ...insert('$'), extraDollar: closer };
+        }
+        return available ? insert('$') : insert('$', promote ? '$$' : '$');
+    }
+
+    // Tab leaves the innermost pair first, including pairs restored from disk.
+    tab(source: Source, line: number, column: number) {
+        const text = source.getLineContent(line);
+        const after = text.slice(column - 1);
+        const close = /^(?:\\right\s*(?:\\[a-zA-Z]+|\\.|[^\s])|\\[)\]}]|[)\]}$])/.exec(after)?.[0];
+        if (!close) return 0;
+        const state = copy(this.start(source, line));
+        const probe = scan(text.slice(0, column - 1) + close, state.raw, true);
+        if (probe.raw || !probe.code.endsWith(close)) return 0;
+        advance(state, probe.code.slice(0, -close.length));
+        if (close === '$') {
+            if (!state.math) return 0;
+            return state.math === 2 && after.startsWith('$$') ? 2 : 1;
+        }
+        const open = directions.get(close.startsWith('\\right') ? '\\right' : close)?.[0];
+        if (!open || !state.depth.get(open)) return 0;
+        return close === '}' && after.startsWith('}{') ? 2 : close.length;
+    }
+
     sizedCommand(source: Source, line: number, column: number, name: string) {
         const end = sized.get('\\' + name);
         if (!end) return;
@@ -119,17 +190,7 @@ export class LatexPairs {
         if (probe.raw || !probe.code.endsWith(key)) return insert(key);
         const code = probe.code.slice(0, -key.length);
         const state = copy(initial);
-        if (key === '$') {
-            advance(state, code);
-            if (state.math) {
-                if (state.math === 1 && code.endsWith('$') && after.startsWith('$'))
-                    return insert('$', '$');
-                return after.startsWith('$') ? skip(1) : insert('$');
-            }
-            const tail = scan(text, initial.raw, true).code.slice(column - 1);
-            if ((tail.match(/\$/g)?.length ?? 0) % 2) return insert('$');
-            return insert('$', '$');
-        }
+        if (key === '$') return this.dollar(source, line, state, code, after);
 
         const slash = code.endsWith('\\');
         const prefix = slash ? code.slice(0, -1) : code;
@@ -139,7 +200,9 @@ export class LatexPairs {
         const end = sized.get(symbol);
         if (left && end) {
             if (this.spare(source, line, column, '\\left', 1, left.index + 1)) return insert(key);
-            if (!ordinary.has(symbol) && after.startsWith(end)) return insert(key, '\\right');
+            if (!ordinary.has(symbol) && after.startsWith(end) &&
+                (!escaped.has(symbol) || this.spare(source, line, column, symbol, 1, left.index + 1)))
+                return insert(key, '\\right');
             if (ordinary.has(symbol) && after.includes(end)) {
                 // When adding \left to existing text, reuse a free closing
                 // delimiter by inserting only the missing \right command.
@@ -167,8 +230,21 @@ export class LatexPairs {
             const matches = fence?.end === symbol || (!slash && fence?.end === '\\' + key);
             const open = directions.get(matches ? fence.end : symbol)?.[0];
             const nested = open && (state.depth.get(open) ?? 0) > (matches ? fence.depth : 0);
-            if (closing?.endsWith(symbol) && !nested)
+            if (closing?.endsWith(symbol) && !nested) {
+                if (matches && state.fences.length > 1 &&
+                    this.spare(source, line, column, '\\left', state.fences.length, 0) < state.fences.length)
+                    return { text: closing, move: closing.length - Number(slash), back: Number(slash) };
                 return { ...skip(closing.length - Number(slash)), back: Number(slash) };
+            }
+            const escapedOpen = directions.get('\\' + key)?.[0];
+            const depth = escapedOpen ? state.depth.get(escapedOpen) ?? 0 : 0;
+            if (!nested && !matches && escapedOpen && depth) {
+                const end = '\\' + key;
+                if (this.spare(source, line, column, escapedOpen, depth, 0) < depth) {
+                    const repair = slash ? key : end;
+                    return { text: repair, move: repair.length, replace: after.startsWith(key) ? 1 : 0 };
+                }
+            }
             if (!slash && after.startsWith('\\' + key) && !nested) return skip(2);
             // Repair a half-written expression opened from disk or pasted.
             if (!nested && matches && !closing &&

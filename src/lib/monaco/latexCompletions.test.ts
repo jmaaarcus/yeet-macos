@@ -115,3 +115,21 @@ describe('Return after an environment opener', () => {
         }
     });
 });
+
+it('updates project command names and required argument counts without treating example code as definitions', () => {
+    const files: Record<string, string> = {
+        'main.tex': '\\newcommand{\\myNorm}[2]{#1+#2}\n% \\newcommand{\\myNote}{No}',
+        'macro.sty': '\\providecommand*{\\myName}[2][x]{#1#2}\n\\DeclareMathOperator{\\myOp}{Op}',
+        'example.tex': '\\begin{verbatim}\n\\newcommand{\\myNotReal}{}\n\\end{verbatim}',
+    };
+    const hints = new CommandHints(() => files);
+    expect(hint('\\myN', hints)?.matches).toEqual(['myNorm', 'myName']);
+    expect(hints.arguments('myNorm', '')).toBe(2);
+    expect(hints.arguments('myName', '')).toBe(1);
+    expect(hints.arguments('myNorm', '{x}{y}')).toBe(0);
+    expect(hint('\\myO', hints)?.matches).toEqual(['myOp']);
+    files['main.tex'] = '\\newcommand{\\myOther}[3]{}';
+    delete files['macro.sty'];
+    expect(hint('\\my', hints)?.matches).toEqual(['myOther']);
+    expect(hints.arguments('myOther', '')).toBe(3);
+});

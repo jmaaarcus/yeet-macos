@@ -457,3 +457,189 @@ it.each(['type','composition'])('recognizes a directly committed closing brace t
     await Promise.resolve();
     expect(withCursor()).toBe('\\begin{proof}|\n\\end{proof}');
 });
+
+it.each([
+    ['\\overr¦', '\\overrightarrow{|}'],
+    ['\\wideh¦', '\\widehat{|}'],
+    ['\\leftrighta¦', '\\leftrightarrow|'],
+    ['\\approxe¦', '\\approxeq|'],
+    ['\\alpha¦', '\\alpha|'],
+    ['\\frac¦{}{}', '\\frac{|}{}'],
+    ['\\frac{a¦}{}', '\\frac{a}{|}'],
+    ['\\frac{a}{b¦}', '\\frac{a}{b}|'],
+    ['$\\alpha¦$', '$\\alpha$|'],
+    ['$$x¦$$', '$$x$$|'],
+    ['\\left[x¦\\right]', '\\left[x\\right]|'],
+    ['\\[x¦\\]', '\\[x\\]|'],
+    ['\\sqrt{x¦}', '\\sqrt{x}|'],
+    ['\\sqrt{(x¦)}', '\\sqrt{(x)|}'],
+    ['\\begin{itemize}\n  \\it¦\n\\end{itemize}', '\\begin{itemize}\n  \\item|\n\\end{itemize}'],
+])('Tab completes or advances at %s without indenting', (before, expected) => {
+    startAt(before);
+    expect(key('Tab')).toBe(true);
+    expect(withCursor()).toBe(expected);
+});
+
+it('takes Tab delivered directly by WebKit without a keyboard event', async () => {
+    await type('\\ma');
+    key('ArrowDown');
+    const event = new InputEvent('beforeinput', {
+        data: '\t', inputType: 'insertText', cancelable: true, bubbles: true,
+    });
+    host.querySelector('textarea')!.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(withCursor()).toBe('\\mathcal{|}');
+});
+
+it('honors selected commands on a legacy Tab and ignores modified Tab', async () => {
+    await type('\\ma');
+    key('ArrowDown');
+    const area = host.querySelector('textarea')!;
+    area.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', ctrlKey: true, cancelable: true, bubbles: true}));
+    expect(withCursor()).toBe('\\ma|');
+    area.dispatchEvent(new KeyboardEvent('keydown', {key: 'Unidentified', keyCode: 9, cancelable: true, bubbles: true}));
+    expect(withCursor()).toBe('\\mathcal{|}');
+});
+
+it.each([
+    ['¦x$$', '$$', '$$|x$$'],
+    ['¦\nx\n$$', '$$', '$$|\nx\n$$'],
+    ['¦x\nand y$', '$', '$|x\nand y$'],
+    ['¦\n\ntext $', '$', '$|$\n\ntext $'],
+    ['$$x¦', '$', '$$x$|$'],
+    ['$$x¦$', '$', '$$x$|$'],
+    ['$$x$¦', '$', '$$x$$|'],
+    ['$$x¦$$', '$$', '$$x$$|'],
+    ['$$x$$ ¦', '$', '$$x$$ $|$'],
+    ['$$x$$\n¦', '$', '$$x$$\n$|$'],
+    ['¦', '$$$$ $x$', '$$$$ $x$|'],
+    ['¦$x$', '$', '$|$$x$'],
+    ['¦x$ and $y$', '$', '$|x$ and $y$'],
+    ['¦x$ % $$', '$', '$|x$ % $$'],
+    ['¦x\\$', '$', '$|$x\\$'],
+    ['\\[x¦', ']', '\\[x\\]|'],
+    ['\\(x¦)', ')', '\\(x\\)|'],
+    ['\\[a[b¦\\]', ']', '\\[a[b]|\\]'],
+    ['\\left[a[b¦\\right]', ']', '\\left[a[b]|\\right]'],
+    ['\\{\\left\\¦\\}', '{', '\\{\\left\\{|\\right\\}\\}'],
+    ['\\left[x¦\\right]', ']', '\\left[x\\right]|'],
+    ['\\left(\\left(x¦\\right)', ')', '\\left(\\left(x\\right)|\\right)'],
+    ['\\left(x¦\\right)', ')', '\\left(x\\right)|'],
+    ['\\[\\[x¦\\]', ']', '\\[\\[x\\]|\\]'],
+])('balances the math around %s while typing %s', async (before, keys, expected) => {
+    startAt(before);
+    await type(keys);
+    expect(withCursor()).toBe(expected);
+});
+
+async function commit(symbol: string) {
+    ed.trigger('keyboard', 'compositionStart', {});
+    ed.trigger('keyboard', 'type', { text: symbol });
+    await Promise.resolve();
+    ed.trigger('keyboard', 'compositionType', {
+        text: symbol, replacePrevCharCnt: 1, replaceNextCharCnt: 0, positionDelta: 0,
+    });
+    ed.trigger('keyboard', 'compositionEnd', {});
+    await Promise.resolve();
+}
+
+it.each([
+    ['\\[x¦\\]', ']', '\\[x\\]|'],
+    ['\\left[x¦\\right]', ']', '\\left[x\\right]|'],
+    ['\\left(x¦\\right)', ')', '\\left(x\\right)|'],
+    ['\\left¦', '|', '\\left||\\right|'],
+    ['\\¦', '$', '\\$|'],
+    ['% ¦', '$', '% $|'],
+    ['¦x$', '$', '$|x$'],
+    ['¦', '$$x$$', '$$x$$|'],
+    ['$$x¦', '$$', '$$x$$|'],
+    ['$$x¦$$', '$$', '$$x$$|'],
+    ['$x¦$', '$', '$x$|'],
+    ['\\left¦]', '[', '\\left[|\\right]'],
+    ['¦x)', '(', '(|x)'],
+    ['¦x}', '{', '{|x}'],
+])('uses the same rules for marked text at %s with %s', async (before, keys, expected) => {
+    startAt(before);
+    for (const c of keys) await commit(c);
+    expect(withCursor()).toBe(expected);
+});
+
+it('completes a command when Tab arrives while the final letter is still marked', async () => {
+    await type('\\fr');
+    ed.trigger('keyboard', 'compositionStart', {});
+    ed.trigger('keyboard', 'compositionType', {text: 'a', replacePrevCharCnt: 0, replaceNextCharCnt: 0, positionDelta: 0});
+    await Promise.resolve();
+    const area = host.querySelector('textarea')!;
+    const tab = new KeyboardEvent('keydown', {
+        key: 'Tab', code: 'Tab', keyCode: 9, isComposing: true, bubbles: true, cancelable: true,
+    });
+    area.dispatchEvent(tab);
+    if (ed.inComposition) ed.trigger('keyboard', 'compositionEnd', {});
+    await Promise.resolve();
+    expect(tab.defaultPrevented).toBe(true);
+    expect(withCursor()).toBe('\\frac{|}{}');
+    expect(ed.hasTextFocus()).toBe(true);
+});
+
+it('leaves Tab to the input method during ordinary composition', async () => {
+    await type('abc');
+    ed.trigger('keyboard', 'compositionStart', {});
+    const event = new KeyboardEvent('keydown', {
+        key: 'Tab', code: 'Tab', isComposing: true, cancelable: true, bubbles: true,
+    });
+    host.querySelector('textarea')!.dispatchEvent(event);
+    ed.trigger('keyboard', 'compositionEnd', {});
+    await Promise.resolve();
+    expect(event.defaultPrevented).toBe(false);
+    expect(withCursor()).toBe('abc|');
+});
+
+it('reuses generated arguments and environments when braces arrive through the input method', async () => {
+    await type('\\begin');
+    await commit('{');
+    expect(withCursor()).toBe('\\begin{|}');
+    await type('eq');
+    key('Tab');
+    expect(withCursor()).toBe('\\begin{equation}\n    |\n\\end{equation}');
+    ed.setValue('');
+    await type('\\frac');
+    for (const c of '{a}{b}') await commit(c);
+    expect(withCursor()).toBe('\\frac{a}{b}|');
+});
+
+it('supplies both display math closers immediately after committing the second dollar', async () => {
+    await commit('$');
+    expect(withCursor()).toBe('$|$');
+    await commit('$');
+    expect(withCursor()).toBe('$$|$$');
+    await commit('x');
+    expect(withCursor()).toBe('$$x|$$');
+    key('Tab');
+    expect(withCursor()).toBe('$$x$$|');
+});
+
+it.each([
+    ['¦x$', '$$', '$$|x$$'],
+    ['¦\nx$', '$$', '$$|\nx$$'],
+    ['¦x$ and $y$', '$$', '$$|x$$ and $y$'],
+    ['¦x$$ and $y$', '$$', '$$|x$$ and $y$'],
+    ['¦x\\$y$', '$$', '$$|x\\$y$$'],
+    ['¦x$$ % $', '$$', '$$|x$$ % $'],
+])('upgrades an existing closing dollar in place at %s', async (before, text, result) => {
+    startAt(before);
+    await type(text);
+    expect(withCursor()).toBe(result);
+});
+
+it.each([
+    ['\\frac{a¦}', '\\frac{a}{|}'],
+    ['\\dfrac{a + \\sqrt{b}¦}$', '\\dfrac{a + \\sqrt{b}}{|}$'],
+    ['\\frac{a¦} {b}', '\\frac{a} {|b}'],
+    ['\\frac{a¦}\n{b}', '\\frac{a}\n{|b}'],
+    ['\\frac{a}{b¦}', '\\frac{a}{b}|'],
+    ['\\text{a¦}', '\\text{a}|'],
+])('recognizes a second argument in existing source at %s', (before, result) => {
+    startAt(before);
+    expect(key('Tab')).toBe(true);
+    expect(withCursor()).toBe(result);
+});

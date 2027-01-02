@@ -1446,7 +1446,7 @@ function Workspace({
                                     onMount={(ed, api) => {
                                         mouseTargets.current = api.editor.MouseTargetType;
                                         monaco.current = api.editor;
-                                        installLatexAutocomplete(ed, api);
+                                        installLatexAutocomplete(ed, api, () => current.current.files);
                                         setEditor(ed);
                                         ed.focus();
                                     }}
