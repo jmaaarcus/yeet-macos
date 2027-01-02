@@ -436,6 +436,9 @@ it.each([
     ed.trigger('keyboard', 'type', { text: symbol });
     await Promise.resolve();
     expect(withCursor()).not.toBe(expected);
+    ed.trigger('keyboard', 'compositionType', {
+        text: symbol, replacePrevCharCnt: 1, replaceNextCharCnt: 0, positionDelta: 0,
+    });
     ed.trigger('keyboard', 'compositionEnd', {});
     await Promise.resolve();
     expect(withCursor()).toBe(expected);
@@ -445,7 +448,12 @@ it.each(['type','composition'])('recognizes a directly committed closing brace t
     await type('\\begin{proof');
     if (method === 'composition') ed.trigger('keyboard', 'compositionStart', {});
     ed.trigger('keyboard', 'type', { text: '}' });
-    if (method === 'composition') ed.trigger('keyboard', 'compositionEnd', {});
+    if (method === 'composition') {
+        ed.trigger('keyboard', 'compositionType', {
+            text: '}', replacePrevCharCnt: 1, replaceNextCharCnt: 0, positionDelta: 0,
+        });
+        ed.trigger('keyboard', 'compositionEnd', {});
+    }
     await Promise.resolve();
     expect(withCursor()).toBe('\\begin{proof}|\n\\end{proof}');
 });

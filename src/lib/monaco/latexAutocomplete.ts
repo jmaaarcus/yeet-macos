@@ -306,15 +306,18 @@ export function installLatexAutocomplete(ed: Monaco.editor.IStandaloneCodeEditor
             if (event.isFlush || event.isUndoing || event.isRedoing) return stops.reset();
             if (editing || event.changes.length !== 1) return;
             const change = event.changes[0]!;
-            // On composition end Monaco inserts the closing bracket in a
-            // separate change, with the caret still between the two.
-            if (previous?.text.length === 1 && change.text.length === 1 &&
-                !previous.rangeLength && !change.rangeLength &&
-                previous.range.startLineNumber === change.range.startLineNumber &&
-                previous.range.startColumn + 1 === change.range.startColumn &&
-                ['[]', '()', '{}'].includes(previous.text + change.text)) {
-                pending = { ...previous, text: previous.text + change.text };
-            } else pending = change;
+            pending = change;
+            if (previous && !previous.rangeLength && previous.range.startLineNumber === change.range.startLineNumber) {
+                // WebKit replaces the marked text with the committed text.
+                // Monaco can then add a plain closer as a third change.
+                const offset = change.range.startColumn - previous.range.startColumn;
+                if (ed.inComposition && !offset && change.rangeLength === previous.text.length) {
+                    pending = { ...previous, text: change.text };
+                } else if (offset === 1 && !change.rangeLength && change.text.length === 1 &&
+                    ['[]', '()', '{}'].includes(previous.text + change.text)) {
+                    pending = { ...previous, text: previous.text + change.text };
+                }
+            }
             queueMicrotask(afterInput);
         }),
         ed.onDidChangeCursorSelection(() => { paired = undefined; dismissed = false; hide(); stops.moved(); }),
