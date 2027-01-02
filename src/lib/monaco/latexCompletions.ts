@@ -110,6 +110,22 @@ export class CommandHints {
         this.raw.length = Math.min(line, this.raw.length);
     }
 
+    private codeBefore(source: Source, line: number, before: string) {
+        while (this.raw.length < line) {
+            this.raw.push(scan(source.getLineContent(this.raw.length), this.raw.at(-1)).raw);
+        }
+        const { code } = scan(before, this.raw[line - 1]);
+        return code;
+    }
+
+    inEnvironmentName(source: Source, line: number, column: number) {
+        const text = source.getLineContent(line);
+        const before = text.slice(0, column - 1);
+        if (/[a-zA-Z0-9*@:-]/.test(text[column - 1] ?? '')) return false;
+        const opener = /\\begin\s*\{[^{}\s\\%]+$/.exec(before);
+        return !!opener && this.codeBefore(source, line, before).endsWith(opener[0]);
+    }
+
     at(source: Source, line: number, column: number, typed = false) {
         const text = source.getLineContent(line);
         const before = text.slice(0, column - 1);
@@ -119,10 +135,7 @@ export class CommandHints {
         if (!fragment || (environment ? /^[a-zA-Z0-9*@:-]/ : /^[a-zA-Z@]/).test(after)) return;
         const prefix = fragment[1]!;
 
-        while (this.raw.length < line) {
-            this.raw.push(scan(source.getLineContent(this.raw.length), this.raw.at(-1)).raw);
-        }
-        const { code } = scan(before, this.raw[line - 1]);
+        const code = this.codeBefore(source, line, before);
         if (!code.endsWith(fragment[0])) return;
         const defining = /\\(?:newcommand|renewcommand|providecommand|def|let)\s*\{?\s*$/;
         if (defining.test(code.slice(0, fragment.index))) return;
@@ -182,8 +195,7 @@ export function environmentBreak(source: Source, line: number, column: number, i
 
     const base = text.match(/^\s*/)![0];
     const inner = base + indent;
-    let insert = eol + inner;
-    if (tail) insert += eol + base + tail;
-    else if (missing) insert += eol + base + closing;
-    return { from: offset + 1, to: text.length + 1, insert, cursor: inner.length + 1 };
+    const closer = missing && !tail ? eol + base + closing : '';
+    const insert = eol + inner + (tail ? eol + base + tail : closer);
+    return { from: offset + 1, to: text.length + 1, insert, closer, cursor: inner.length + 1 };
 }

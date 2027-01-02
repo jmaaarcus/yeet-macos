@@ -183,9 +183,15 @@ export class LatexPairs {
         }
         const close = (slash ? escaped : ordinary).get(symbol);
         if (!close) return;
-        if (this.spare(source, line, column - (slash ? 1 : 0), symbol)) return insert(key);
+        if (this.spare(source, line, column, symbol, 1, column - Number(slash))) return insert(key);
         // Leave ordinary balanced pairs to Monaco for its native deletion and undo.
-        if (slash) return insert(key, close);
+        if (slash) {
+            // Upgrade a free ] or ) left by the editor without consuming a
+            // bracket belonging to an outer expression.
+            if (after.startsWith(close[1]!) && this.spare(source, line, column, key, 1, column - 1))
+                return { ...insert(key, close), replace: 1 };
+            return insert(key, close);
+        }
         return;
     }
 }

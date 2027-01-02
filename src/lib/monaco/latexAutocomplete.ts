@@ -19,8 +19,9 @@ export function installLatexAutocomplete(ed: Monaco.editor.IStandaloneCodeEditor
     let index = 0;
     let navigated = false;
     let pointer: { x: number; y: number } | undefined;
+    let dismissed = false;
     let editing = false;
-    let pending = false;
+    let pending: Monaco.editor.IModelContentChange | undefined;
     let paired: { line: number; column: number; end: number } | undefined;
     const widget: Monaco.editor.IContentWidget = {
         getId: () => 'yeet.latex.commands',
@@ -31,7 +32,10 @@ export function installLatexAutocomplete(ed: Monaco.editor.IStandaloneCodeEditor
     ed.addContentWidget(widget);
 
     function cursor() {
-        if (ed.inComposition || !ed.hasTextFocus() || ed.getOption(api.editor.EditorOption.readOnly)) return;
+        // WebKit can refocus the textarea before Monaco updates its focus flag.
+        const input = document.activeElement;
+        if (!ed.hasTextFocus() && !(input instanceof HTMLTextAreaElement && host?.contains(input))) return;
+        if (ed.inComposition || ed.getOption(api.editor.EditorOption.readOnly)) return;
         const model = ed.getModel();
         const selections = ed.getSelections();
         const sel = selections?.[0];
@@ -108,11 +112,11 @@ export function installLatexAutocomplete(ed: Monaco.editor.IStandaloneCodeEditor
         ed.layoutContentWidget(widget);
     }
 
-    function edit(range: Monaco.IRange, text: string, line: number, column: number) {
+    function edit(range: Monaco.IRange, text: string, line: number, column: number, joinTyping = false) {
         hide();
         editing = true;
         try {
-            ed.pushUndoStop();
+            if (!joinTyping) ed.pushUndoStop();
             ed.executeEdits('yeet.latex', [{ range, text }], [new api.Selection(line, column, line, column)]);
             ed.pushUndoStop();
             ed.revealPositionInCenterIfOutsideViewport({ lineNumber: line, column });
@@ -143,75 +147,86 @@ export function installLatexAutocomplete(ed: Monaco.editor.IStandaloneCodeEditor
         return insertSpaces ? ' '.repeat(indentSize) : '\t';
     }
 
-    function accept(i: number, enter = false) {
-        const here = cursor();
-        const name = choice?.matches[i];
-        if (!here || !choice || !name) return;
-        const { model, line, column } = here;
-        const suffix = name.slice(choice.prefix.length);
-        if (choice.kind === 'command') {
-            completeCommand(name, suffix, model, line, column);
-            return;
-        }
+    type Cursor = NonNullable<ReturnType<typeof cursor>>;
+
+    function withLine(model: Monaco.editor.ITextModel, line: number, text: string) {
+        return {
+            getLineContent: (n: number) => n === line ? text : model.getLineContent(n),
+            getLineCount: () => model.getLineCount(),
+        };
+    }
+
+    // Resolve the completed opener before editing, so one Undo restores the prefix.
+    // A typed } leaves the caret beside the opener for options such as [ht].
+    function finishEnvironment({ model, line, column }: Cursor, suffix: string, body: boolean, committed = false) {
         const text = model.getLineContent(line);
-        const end = column + (text[column - 1] === '}' ? 1 : 0);
+        let end = column + Number(text[column - 1] === '}');
+        if (committed && text[end - 1] === '}' && pairs.spare(model, line, end, '{')) end++;
         const insertion = suffix + '}';
         const target = column + insertion.length;
-        if (enter) {
-            // Evaluate the completed name before editing so one Undo restores
-            // both the typed prefix and any existing closing tag.
-            const completed = text.slice(0, column - 1) + insertion + text.slice(end - 1);
-            const source = {
-                getLineContent: (n: number) => n === line ? completed : model.getLineContent(n),
-                getLineCount: () => model.getLineCount(),
-            };
-            const block = environmentBreak(source, line, target, indentation(model), model.getEOL());
-            if (block && block.from === target) {
-                edit(new api.Range(line, column, line, text.length + 1), insertion + block.insert, line + 1, block.cursor);
-                return;
-            }
+        const completed = text.slice(0, column - 1) + insertion + text.slice(end - 1);
+        const source = withLine(model, line, completed);
+        const block = environmentBreak(source, line, target, indentation(model), model.getEOL());
+        if (block?.from === target && (body || block.closer)) {
+            edit(new api.Range(line, column, line, text.length + 1),
+                insertion + (body ? block.insert : block.closer),
+                body ? line + 1 : line, body ? block.cursor : target, committed);
+        } else if (!committed || end > target) {
+            edit(new api.Range(line, column, line, end), insertion, line, target, committed);
         }
-        edit(new api.Range(line, column, line, end), insertion, line, target);
+    }
+
+    function accept(i: number, hint = choice) {
+        const here = cursor();
+        const name = hint?.matches[i];
+        if (!here || !hint || !name) return;
+        const suffix = name.slice(hint.prefix.length);
+        if (hint.kind === 'command') {
+            completeCommand(name, suffix, here.model, here.line, here.column);
+        } else {
+            finishEnvironment(here, suffix, true);
+        }
+    }
+
+    function completeTab(here: Cursor) {
+        if (dismissed) return false;
+        // A refocus or cursor move may have closed the popup.
+        const { model, line, column } = here;
+        const hint = choice ?? hints.at(model, line, column, true);
+        if (!hint) return false;
+        if (hint.kind === 'arguments') completeCommand(hint.prefix, '', model, line, column);
+        else accept(choice ? index : 0, hint);
+        return true;
     }
 
     // Handle the list before Monaco moves the caret or indents the line.
-    // A cursor change closes the widget, so waiting for bubbling is too late.
-    function menuKey(event: KeyboardEvent) {
-        if (!choice || event.defaultPrevented || event.isComposing || ed.inComposition ||
-            event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        const key = event.key && event.key !== 'Unidentified' && event.key !== 'Process'
-            ? event.key : event.code;
-        const step = key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : 0;
-        if (!step && key !== 'Tab') return;
-        if (!(event.target instanceof Node) || !host?.contains(event.target) || !cursor()) return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (step) {
-            navigated = true;
-            select(index + step);
-        } else {
-            accept(index);
-        }
-    }
-
-    // Leave IME confirmation, project shortcuts and normal typing alone.
     function keydown(event: KeyboardEvent) {
-        if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
-            event.altKey || event.ctrlKey || event.metaKey) return;
-        const key = event.code === 'Tab' ? 'Tab' : event.key;
+        if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+            !(event.target instanceof Node) || !host?.contains(event.target)) return;
+        const key = event.code === 'Tab' ? 'Tab' :
+            !event.key || event.key === 'Unidentified' || event.key === 'Process' ? event.code : event.key;
+        if (event.keyCode === 229 && key !== 'Tab') return;
         const argumentKey = ['{', '}', '[', '*', 'Backspace'].includes(key);
         const delimiter = key.length === 1 && '$()[]{}|.<>/'.includes(key);
         if (!choice && !argumentKey && !delimiter && key !== 'Enter' && key !== 'Tab') return;
         const here = cursor();
         if (!here) return;
-        const argument = argumentKey || (key === 'Tab' && (!choice || event.shiftKey));
-        if (argument && stops.handle(key, key === 'Tab' && event.shiftKey)) {
+        const step = key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : 0;
+        const tab = key === 'Tab' && !event.shiftKey;
+        const { model, line, column } = here;
+        const argument = argumentKey || key === 'Tab';
+        if (choice && step && !event.shiftKey) {
+            navigated = true;
+            select(index + step);
+        } else if (tab && completeTab(here)) {
+            // Tab on a command takes priority over an enclosing argument.
+        } else if ((key === '}' || (tab && !dismissed)) && hints.inEnvironmentName(model, line, column)) {
+            finishEnvironment(here, '', tab);
+        } else if (argument && stops.handle(key, key === 'Tab' && event.shiftKey)) {
             // The active argument already supplied this brace or Tab stop.
         } else if (key === 'Backspace' && paired && paired.line === here.line && paired.column === here.column) {
-            const { line, column } = here;
             edit(new api.Range(line, column - 1, line, paired.end), '', line, column - 1);
         } else if (delimiter) {
-            const { model, line } = here;
             // Typing an optional argument may just have removed a placeholder.
             const column = ed.getPosition()!.column;
             const action = pairs.key(model, line, column, key);
@@ -226,23 +241,59 @@ export function installLatexAutocomplete(ed: Monaco.editor.IStandaloneCodeEditor
                     paired = { line, column: column + 1, end: column + action.text.length };
             }
         } else if (event.shiftKey) return;
-        else if (choice && key === 'Escape') hide();
-        else if (choice && key === 'Enter' && (!choice.exact || navigated)) accept(index, true);
-        else if (key === 'Enter') {
-            const { model, line, column } = here;
+        else if (choice && key === 'Escape') {
+            dismissed = true;
+            hide();
+        } else if (choice && key === 'Enter' && (!choice.exact || navigated)) accept(index);
+        else if (key === 'Enter' || (tab && !dismissed)) {
             const change = environmentBreak(model, line, column, indentation(model), model.getEOL());
             if (!change) return;
             edit(new api.Range(line, change.from, line, change.to), change.insert, line + 1, change.cursor);
         } else return;
         event.preventDefault();
-        event.stopPropagation();
+        event.stopImmediatePropagation();
     }
 
-    window.addEventListener('keydown', menuKey, true);
-    host.addEventListener('keydown', keydown, true);
+    // Some input methods commit text directly. Monaco may already have supplied
+    // a plain bracket pair. Re-evaluate just this keystroke against the old line.
+    function repairInput(change: Monaco.editor.IModelContentChange) {
+        if (change.rangeLength || !/^(?:\[\]?|\(\)?|\{\}?|})$/.test(change.text)) return;
+        const here = cursor();
+        if (!here) return;
+        const { model, line, column } = here;
+        const { startLineNumber, startColumn } = change.range;
+        if (line !== startLineNumber || column !== startColumn + 1) return;
+        if (change.text === '}') {
+            if (!hints.inEnvironmentName(model, line, startColumn)) return;
+            finishEnvironment({ model, line, column: startColumn }, '', false, true);
+            return true;
+        }
+        const text = model.getLineContent(line);
+        const before = text.slice(0, startColumn - 1);
+        if (!/(?:\\|\\left\s*)$/.test(before)) return;
+        const end = startColumn + change.text.length;
+        const source = withLine(model, line, before + text.slice(end - 1));
+        const action = pairs.key(source, line, startColumn, change.text[0]!);
+        if (!action || action.text === change.text || action.text.length <= 1) return;
+        edit(new api.Range(line, startColumn, line, end + (action.replace ?? 0)),
+            action.text, line, startColumn + action.move, true);
+        if (!action.replace) paired = { line, column, end: startColumn + action.text.length };
+        return true;
+    }
+
+    function afterInput() {
+        // Wait for the final caret and the committed text of a composition.
+        if (!pending || ed.inComposition) return;
+        const change = pending;
+        pending = undefined;
+        if (!repairInput(change)) refresh(change.rangeLength === 0 && /^[a-zA-Z]$/.test(change.text));
+    }
+
+    window.addEventListener('keydown', keydown, true);
     const subscriptions = [
         ed.onDidChangeModelContent(event => {
             paired = undefined;
+            dismissed = false;
             hide();
             for (const change of event.changes) {
                 hints.invalidate(change.range.startLineNumber);
@@ -250,29 +301,32 @@ export function installLatexAutocomplete(ed: Monaco.editor.IStandaloneCodeEditor
                     !event.isFlush && change.range.startLineNumber === change.range.endLineNumber &&
                     !/[\r\n]/.test(change.text));
             }
-            pending = false;
+            const previous = pending;
+            pending = undefined;
             if (event.isFlush || event.isUndoing || event.isRedoing) return stops.reset();
             if (editing || event.changes.length !== 1) return;
             const change = event.changes[0]!;
-            const typed = change.rangeLength === 0 && /^[a-zA-Z]$/.test(change.text);
-            // Monaco publishes content changes and the final cursor separately.
-            pending = true;
-            queueMicrotask(() => {
-                if (!pending) return;
-                pending = false;
-                refresh(typed);
-            });
+            // On composition end Monaco inserts the closing bracket in a
+            // separate change, with the caret still between the two.
+            if (previous?.text.length === 1 && change.text.length === 1 &&
+                !previous.rangeLength && !change.rangeLength &&
+                previous.range.startLineNumber === change.range.startLineNumber &&
+                previous.range.startColumn + 1 === change.range.startColumn &&
+                ['[]', '()', '{}'].includes(previous.text + change.text)) {
+                pending = { ...previous, text: previous.text + change.text };
+            } else pending = change;
+            queueMicrotask(afterInput);
         }),
-        ed.onDidChangeCursorSelection(() => { paired = undefined; hide(); stops.moved(); }),
-        ed.onDidChangeModel(() => { paired = undefined; pending = false; hints.invalidate(1); pairs.invalidate(1); stops.reset(); hide(); }),
-        ed.onDidBlurEditorText(hide),
-        ed.onDidPaste(() => { pending = false; hide(); }),
+        ed.onDidChangeCursorSelection(() => { paired = undefined; dismissed = false; hide(); stops.moved(); }),
+        ed.onDidChangeModel(() => { paired = undefined; dismissed = false; pending = undefined; hints.invalidate(1); pairs.invalidate(1); stops.reset(); hide(); }),
+        ed.onDidBlurEditorText(() => { pending = undefined; hide(); }),
+        ed.onDidPaste(() => { pending = undefined; hide(); }),
         ed.onDidCompositionStart(hide),
+        ed.onDidCompositionEnd(() => queueMicrotask(afterInput)),
     ];
     ed.onDidDispose(() => {
-        pending = false;
-        window.removeEventListener('keydown', menuKey, true);
-        host.removeEventListener('keydown', keydown, true);
+        pending = undefined;
+        window.removeEventListener('keydown', keydown, true);
         for (const sub of subscriptions) sub.dispose();
         ed.removeContentWidget(widget);
     });

@@ -112,7 +112,7 @@ it('allows manual braces and optional arguments without extra pairs', async () =
     key('Backspace');
     expect(withCursor()).toBe('\\dfrac|');
 });
-it('filters environments, accepts pmatrix with Tab, then creates the block', async () => {
+it('filters environments and opens the pmatrix block with Tab', async () => {
     await type('\\be');
     key('Tab');
     expect(withCursor()).toBe('\\begin{|}');
@@ -120,8 +120,6 @@ it('filters environments, accepts pmatrix with Tab, then creates the block', asy
     await type('{pm');
     expect(selected()).toBe('pmatrix');
     key('Tab');
-    expect(withCursor()).toBe('\\begin{pmatrix}|');
-    key('Enter');
     expect(withCursor()).toBe('\\begin{pmatrix}\n    |\n\\end{pmatrix}');
 });
 it('opens a selected starred environment with Return and undoes it in one step', async () => {
@@ -187,7 +185,7 @@ it('accepts a WebKit navigation key by physical code and loops through environme
     expect(selected()).toBe('equation');
     byCode('ArrowDown');
     expect(byCode('Tab')).toBe(true);
-    expect(withCursor()).toBe('\\begin{equation*}|');
+    expect(withCursor()).toBe('\\begin{equation*}\n    |\n\\end{equation*}');
 });
 
 it('keeps the keyboard choice when scrolling the list beneath a stationary pointer', async () => {
@@ -212,7 +210,7 @@ it('handles menu keys before an outer editor keybinding, while leaving ordinary 
         key('ArrowDown');
         key('Tab');
         expect(capture).not.toHaveBeenCalled();
-        expect(withCursor()).toBe('\\begin{equation*}|');
+        expect(withCursor()).toBe('\\begin{equation*}\n    |\n\\end{equation*}');
         area.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles:true, cancelable:true }));
         expect(capture).toHaveBeenCalledOnce();
     } finally {
@@ -331,4 +329,123 @@ it('recomputes pairing after an earlier line changes and after undo', async () =
     ed.executeEdits('test', [{range: {startLineNumber: 1, endLineNumber: 1, startColumn: 1, endColumn: 2}, text: ''}]);
     await type('{');
     expect(withCursor()).toBe('\n\\command{|}');
+});
+
+it('can complete a prefix at the caret after the suggestion menu closes on movement', async () => {
+    startAt('\\fra¦');
+    expect(selected()).toBeUndefined();
+    expect(key('Tab')).toBe(true);
+    expect(withCursor()).toBe('\\frac{|}{}');
+    await type('\\ma');
+    key('Escape');
+    expect(key('Tab')).toBe(true);
+    expect(withCursor()).toBe('\\frac{\\ma}{|}');
+});
+
+it('accepts a physical Tab while Monaco is resynchronizing focus', async () => {
+    await type('\\ma');
+    key('ArrowDown');
+    const focus = vi.spyOn(ed, 'hasTextFocus').mockReturnValue(false);
+    try {
+        const input = host.querySelector('textarea')!;
+        const event = new KeyboardEvent('keydown', {
+            key: '\t', code: 'Tab', bubbles: true, cancelable: true,
+        });
+        input.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(true);
+        expect(withCursor()).toBe('\\mathcal{|}');
+    } finally {
+        focus.mockRestore();
+    }
+});
+
+it.each(['equation*', 'pmatrix', 'proof', 'custom-2'])('pairs the complete name %s on Tab', async name => {
+    await type('\\begin{' + name);
+    key('Tab');
+    expect(withCursor()).toBe('\\begin{' + name + '}\n    |\n\\end{' + name + '}');
+});
+
+it('adds the end on a typed brace and allows options before pressing Return', async () => {
+    await type('  \\begin{figure}');
+    expect(withCursor()).toBe('  \\begin{figure}|\n  \\end{figure}');
+    await type('[ht]');
+    key('Enter');
+    expect(withCursor()).toBe('  \\begin{figure}[ht]\n      |\n  \\end{figure}');
+});
+
+it('pairs custom environments on a typed brace with or without a placeholder', async () => {
+    startAt('  \\begin{my-env¦');
+    key('}', true);
+    expect(withCursor()).toBe('  \\begin{my-env}|\n  \\end{my-env}');
+    await model.undo();
+    expect(withCursor()).toBe('  \\begin{my-env|');
+    startAt('\\begin{enumerate}\n    \\begin{enumerate¦}\n\\end{enumerate}');
+    key('}', true);
+    expect(withCursor()).toBe('\\begin{enumerate}\n    \\begin{enumerate}|\n    \\end{enumerate}\n\\end{enumerate}');
+});
+
+it.each([
+    ['\\', '[', '\\[|\\]'],
+    ['\\left', '[', '\\left[|\\right]'],
+    ['\\', '(', '\\(|\\)'],
+    ['\\left', '(', '\\left(|\\right)'],
+    ['\\left\\', '{', '\\left\\{|\\right\\}'],
+])('pairs %s%s even when text input bypasses keydown', async (prefix, symbol, expected) => {
+    startAt(prefix + '¦');
+    ed.trigger('keyboard', 'type', { text: symbol });
+    await Promise.resolve();
+    expect(withCursor()).toBe(expected);
+    await model.undo();
+    expect(withCursor()).toBe(prefix + '|');
+});
+
+it('does not reinterpret pasted brackets or intercept Tab in plain text and comments', async () => {
+    startAt('\\left¦');
+    ed.trigger('keyboard', 'paste', { text: '[', pasteOnNewLine: false });
+    await Promise.resolve();
+    expect(withCursor()).toBe('\\left[|');
+    for (const line of ['  ', 'hello', '% \\fra', '\\begin{verbatim}\n\\fra']) {
+        startAt(line + '¦');
+        expect(key('Tab')).toBe(false);
+    }
+});
+
+it.each([
+    ['\\¦]', '[', '\\[|\\]'],
+    ['\\¦)', '(', '\\(|\\)'],
+    ['[\\¦]', '[', '[\\[|\\]]'],
+    ['\\left¦]', '[', '\\left[|\\right]'],
+    ['\\left[\\¦\\right]', '[', '\\left[\\[|\\]\\right]'],
+    ['\\left[\\left¦\\right]', '[', '\\left[\\left[|\\right]\\right]'],
+    ['\\begin{a}¦\n\\end{a}', 'Tab', '\\begin{a}\n    |\n\\end{a}'],
+    ['\\begin{a}¦', 'Tab', '\\begin{a}\n    |\n\\end{a}'],
+])('handles a pre-existing closing delimiter or opener at %s', (before, keyName, expected) => {
+    startAt(before);
+    expect(key(keyName)).toBe(true);
+    expect(withCursor()).toBe(expected);
+});
+
+it.each([
+    ['\\', '[', '\\[|\\]'],
+    ['\\left', '[', '\\left[|\\right]'],
+    ['\\left', '(', '\\left(|\\right)'],
+    ['\\left\\', '{', '\\left\\{|\\right\\}'],
+])('waits for the input method to commit %s%s before pairing', async (prefix, symbol, expected) => {
+    startAt(prefix + '¦');
+    ed.trigger('keyboard', 'compositionStart', {});
+    ed.trigger('keyboard', 'type', { text: symbol });
+    await Promise.resolve();
+    expect(withCursor()).not.toBe(expected);
+    ed.trigger('keyboard', 'compositionEnd', {});
+    await Promise.resolve();
+    expect(withCursor()).toBe(expected);
+});
+
+it.each(['type','composition'])('recognizes a directly committed closing brace through %s', async method => {
+    await type('\\begin{proof');
+    if (method === 'composition') ed.trigger('keyboard', 'compositionStart', {});
+    ed.trigger('keyboard', 'type', { text: '}' });
+    if (method === 'composition') ed.trigger('keyboard', 'compositionEnd', {});
+    await Promise.resolve();
+    expect(withCursor()).toBe('\\begin{proof}|\n\\end{proof}');
 });
